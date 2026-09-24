@@ -114,55 +114,28 @@ Why it happened: nothing called the database for 7 days, usually because the tic
 
 ## Check the rules in SQL (the database layer of spec §2)
 
-These run inside a transaction and end with `rollback`, so **nothing is saved**. Paste the whole block and run it. (The SQL Editor runs as the `postgres` superuser; `set local role` switches to what the app's users are.)
+Run **`supabase/tests/selftest.sql`**: open it, copy everything, paste into Supabase → SQL Editor → Run.
 
-**Rule 1: the partial unique index refuses a second live item in a track.**
-```sql
-begin;
-  insert into items (user_id, track, title) select id, 'cash', 'First live item' from auth.users limit 1;
-  insert into items (user_id, track, title) select id, 'cash', 'Second live item' from auth.users limit 1;
-  -- expected: ERROR 23505 duplicate key value violates unique constraint "one_live_item_per_track"
-rollback;
-```
+It creates two throwaway users, then acts as each of them, as a logged-out visitor, and as the scheduler. It tries every forbidden write, records what Postgres answered, and finally raises an error **on purpose**. An error inside a `do $$ … $$` block undoes everything the block did, so nothing is kept, not even the test users.
 
-**Rule 2: parking needs a reason and a date; retiring needs a lesson.**
-```sql
-begin;
-  insert into items (user_id, track, title, status) select id, 'signal', 'Parked with no reason', 'parked' from auth.users limit 1;
-  -- expected: ERROR 23514 ... violates check constraint "parked_needs_reason_and_date"
-rollback;
-```
+You'll see a red error whose message is the report: 22 numbered lines. Every line should say `rejected …` or match its `(expect …)`. A line ending in `(BAD)` means a rule is broken: stop and investigate before using the app.
 
-**RLS: a request without a login gets nothing.**
-```sql
-begin;
-  set local role anon;
-  select count(*) from items;
-  -- expected: ERROR 42501 permission denied for table items (anon has no access at all; ADR 0005)
-rollback;
-```
+What it covers:
 
-**RLS: a logged-in user sees only their own rows.**
-```sql
-begin;
-  set local role authenticated;
-  -- pretend to be a user who doesn't exist:
-  select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-000000000000","role":"authenticated"}', true);
-  select count(*) from items;          -- expected: 0, even though your items exist
-  select count(*) from log_entries;    -- expected: 0
-rollback;
-```
+| Lines | Rule |
+|---|---|
+| 01 | the signup trigger creates a settings row |
+| 02–03 | one live item per track (partial unique index, `23505`) |
+| 04–07 | parking/retiring/build-bet requirements (CHECK constraints, `23514`) |
+| 08 | no deletes for users (spec rule 6, `42501`) |
+| 09–10 | RLS: you can't see or write other users' rows |
+| 11 | composite foreign key: no linking to another user's item (`23503`) |
+| 12–17 | the scheduler's tables: users can add plan/timer reminders and move unsent ones, but can't mark anything sent, write the weekly-email guard, or call the claim function |
+| 18–19 | push endpoints only on real push services; time zones must exist |
+| 20 | a logged-out request is refused outright |
+| 21–22 | the atomic claim hands a notification out exactly once |
 
-**Rule 4: claiming twice claims nothing the second time.**
-```sql
-begin;
-  insert into notifications (user_id, kind, dedupe_key, fire_at, title, body)
-    select id, 'plan', 'runbook-test', now() - interval '1 minute', 'Test', 'Test' from auth.users limit 1;
-  select count(*) as first_claim  from claim_due_notifications(50) where dedupe_key = 'runbook-test'; -- 1
-  select count(*) as second_claim from claim_due_notifications(50) where dedupe_key = 'runbook-test'; -- 0
-rollback;
-```
-Careful: the `claim_due_notifications` calls in this block also claim any *real* due notifications, and the `rollback` un-claims them. So run this when nothing is due (not at 09:00 sharp).
+Run it after any new migration. (It also briefly claims any *real* due notifications, and the rollback un-claims them, so avoid running it at 09:00 sharp.)
 
 ## Deploy and roll back
 

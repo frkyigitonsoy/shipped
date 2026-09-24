@@ -67,6 +67,8 @@ html {
 
 body {
   font-family: var(--font-sans);
+  /* A long URL or word wraps instead of pushing the page sideways at 390px. */
+  overflow-wrap: anywhere;
   font-feature-settings: "ss01", "cv05";
   min-height: 100dvh;
   /* Keep content clear of the notch and home indicator in the Home Screen app. */
@@ -90,6 +92,17 @@ select {
 /* Tabular numerals for times and counts so digits don't jiggle as they change. */
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* The one allowed celebration: a quiet "Logged." that fades away (spec §9.8). */
+@keyframes fade {
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -11,6 +11,10 @@ import { cx } from "./ui";
 
 const TABS = [
   { href: "/", label: "Today" },
+  { href: "/tracks", label: "Tracks" },
+  { href: "/log", label: "Log" },
+  { href: "/review", label: "Review" },
+  { href: "/settings", label: "Settings" },
 ] as const;
 
 export function Nav() {

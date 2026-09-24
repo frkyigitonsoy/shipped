@@ -9,6 +9,7 @@
  */
 import { redirect } from "next/navigation";
 import { Nav } from "@/components/Nav";
+import { ServiceWorker } from "@/components/ServiceWorker";
 import { createClient, getUserId } from "@/lib/supabase/server";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
@@ -21,6 +22,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         {children}
       </main>
       <Nav />
+      <ServiceWorker />
     </>
   );
 }

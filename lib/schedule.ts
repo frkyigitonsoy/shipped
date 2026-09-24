@@ -227,6 +227,32 @@ export function morningBody(firstPlanToday: PlanFacts | null | undefined, timeZo
 }
 
 // ---------------------------------------------------------------------------
+// Step 3 of the tick: last-second checks before sending.
+// ---------------------------------------------------------------------------
+
+/** "plan:<id>" -> "<id>" (null for any other kind of key). */
+export function planIdFromKey(dedupe: string): string | null {
+  return dedupe.startsWith("plan:") ? dedupe.slice("plan:".length) : null;
+}
+
+/**
+ * Should a claimed notification still go out? Things can change between the
+ * moment a row was created and the minute it fires. Returns a reason to skip,
+ * or null to send.
+ */
+export function skipReason(
+  row: { kind: string; fire_at: string },
+  context: { settings?: Pick<UserSchedule, "timezone" | "review_dow">; planDone?: boolean },
+): string | null {
+  if (row.kind === "plan" && context.planDone) return "skipped: plan already done";
+  if (row.kind === "review" && context.settings) {
+    const dow = localDayOfWeek(new Date(row.fire_at), context.settings.timezone);
+    if (dow !== context.settings.review_dow) return "skipped: review day changed";
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Step 2½ of the tick: skip what's too late to be useful.
 // ---------------------------------------------------------------------------
 

@@ -51,8 +51,8 @@ describe("the service-role key stays in the scheduler (spec rule 8, ADR 0005)", 
     expect(importers).toEqual([]);
   });
 
-  it("the raw key is only read by lib/env.ts and the service client", () => {
-    const allowed = new Set(["lib/env.ts", "lib/supabase/service.ts"]);
+  it("the raw key is only named by lib/env.ts, the service client and the scheduler", () => {
+    const allowed = new Set(["lib/env.ts", "lib/supabase/service.ts", "app/api/tick/route.ts"]);
     const readers = files.filter((f) => f.text.includes("SUPABASE_SERVICE_ROLE_KEY")).map((f) => f.path);
     expect(readers.filter((p) => !allowed.has(p))).toEqual([]);
   });

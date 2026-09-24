@@ -1,0 +1,305 @@
+/**
+ * /review: the weekly review (spec §9.5), one step per screen.
+ * The URL carries where you are: /review?week=2026-09-21&step=3. Each step
+ * saves before moving on, so you can stop and come back.
+ */
+import type { Metadata } from "next";
+import Link from "next/link";
+import type { Woop } from "@/lib/actions/review";
+import { TRACK_LABELS, TRACKS, isPastGate, liveItemIn } from "@/lib/rules";
+import { planSentence } from "@/lib/schedule";
+import { addDays, formatLocalDate, localDate, localTime, mondayOf } from "@/lib/time";
+import { getViewer } from "@/lib/viewer";
+import { Field, Input, Textarea, buttonStyles } from "@/components/ui";
+import { LiveItemActions, ParkedItemActions } from "../tracks/ItemControls";
+import { ReviewStepForm } from "./ReviewStepForm";
+
+export const metadata: Metadata = { title: "Weekly review" };
+
+const STEPS = ["Last week's priority", "Shipped this week", "Evidence", "WOOP per track", "Decisions", "Finish"] as const;
+
+export default async function ReviewPage({ searchParams }: PageProps<"/review">) {
+  const { supabase, settings, tz, today } = await getViewer();
+  const params = await searchParams;
+
+  const thisWeek = mondayOf(today);
+  const lastWeek = addDays(thisWeek, -7);
+  const week = params.week === lastWeek ? lastWeek : thisWeek;
+  const requested = Number(params.step);
+  const step = Number.isInteger(requested) && requested >= 1 && requested <= STEPS.length ? requested : 1;
+  const href = (s: number) => `/review?week=${week}&step=${s}`;
+
+  const [{ data: review }, { data: previousReview }] = await Promise.all([
+    supabase.from("reviews").select("*").eq("week_start", week).maybeSingle(),
+    supabase.from("reviews").select("woop, completed_at").eq("week_start", addDays(week, -7)).maybeSingle(),
+  ]);
+  const woop = (review?.woop as Woop | null) ?? {};
+
+  // Finished (or just finished): a calm summary instead of the wizard.
+  if (params.done === "1" || (review?.completed_at && !params.step)) {
+    return <ReviewDone week={week} woop={woop} />;
+  }
+
+  const header = (
+    <header className="pb-6 pt-2">
+      <p className="text-sm text-ink-3">
+        Week of {formatLocalDate(week, "d MMM")} · Step {step} of {STEPS.length}
+      </p>
+      <h1 className="font-serif text-[30px] leading-tight">{STEPS[step - 1]}</h1>
+      {step === 1 && week === thisWeek && !previousReview?.completed_at && today <= addDays(thisWeek, 1) ? (
+        <Link href={`/review?week=${lastWeek}&step=1`} className="mt-2 inline-block text-sm text-ink-2 underline underline-offset-4">
+          Review last week instead
+        </Link>
+      ) : null}
+    </header>
+  );
+
+  // --- Step 1: last week's priority --------------------------------------------------------
+  if (step === 1) {
+    const prevWoop = (previousReview?.woop as Woop | null) ?? {};
+    const planIds = Object.values(prevWoop).map((w) => w?.plan_id).filter((id): id is string => Boolean(id));
+    const { data: plans } = planIds.length
+      ? await supabase.from("plans").select("id, trigger_at, trigger_place, action, done_at").in("id", planIds)
+      : { data: [] };
+
+    return (
+      <>
+        {header}
+        <ReviewStepForm week={week} step={1} backHref={null}>
+          {plans && plans.length > 0 ? (
+            <ul className="flex flex-col gap-2">
+              {plans.map((p) => (
+                <li key={p.id} className="rounded-lg border border-rule px-4 py-3 text-[15px]">
+                  {planSentence(p, tz)} {p.done_at ? <span className="text-calm">· done</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-ink-2">No plans were set in last week&apos;s review. That&apos;s fine: start from wherever you are.</p>
+          )}
+          <Field label="What did you do about it?" htmlFor="last_priority_note" hint="Any answer is fine, including “nothing”.">
+            <Textarea id="last_priority_note" name="last_priority_note" required rows={4} defaultValue={review?.last_priority_note ?? ""} />
+          </Field>
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 2: shipped this week (read-only) ----------------------------------------------
+  if (step === 2) {
+    const { data: entries } = await supabase
+      .from("log_entries")
+      .select("id, entry_date, moved_forward")
+      .gte("entry_date", week)
+      .lte("entry_date", addDays(week, 6))
+      .order("entry_date");
+    return (
+      <>
+        {header}
+        <ReviewStepForm week={week} step={2} backHref={href(1)}>
+          <p className="tabular text-ink-2">
+            {entries?.length ?? 0} {entries?.length === 1 ? "entry" : "entries"} this week.
+          </p>
+          <ul className="flex flex-col gap-3">
+            {(entries ?? []).map((e) => (
+              <li key={e.id} className="grid grid-cols-[3rem_1fr] gap-3">
+                <span className="text-sm text-ink-3">{formatLocalDate(e.entry_date, "EEE")}</span>
+                <span>{e.moved_forward}</span>
+              </li>
+            ))}
+          </ul>
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 3: evidence ----------------------------------------------------------------------
+  if (step === 3) {
+    return (
+      <>
+        {header}
+        <ReviewStepForm week={week} step={3} backHref={href(2)}>
+          <Field label="What did you learn or find out that changed anything?" htmlFor="evidence" hint="Evidence over eureka: what happened, not what you hoped.">
+            <Textarea id="evidence" name="evidence" rows={5} defaultValue={review?.evidence ?? ""} />
+          </Field>
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 4: WOOP per track with a live item ---------------------------------------------
+  if (step === 4) {
+    const { data: items } = await supabase.from("items").select("id, track, status, title").eq("status", "live");
+    const planIds = Object.values(woop).map((w) => w?.plan_id).filter((id): id is string => Boolean(id));
+    const { data: plans } = planIds.length
+      ? await supabase.from("plans").select("id, trigger_at, trigger_place, action").in("id", planIds)
+      : { data: [] };
+    const planById = new Map((plans ?? []).map((p) => [p.id, p]));
+    const defaultDate = addDays(today, 1);
+    const defaultTime = settings.morning_time.slice(0, 5);
+
+    return (
+      <>
+        {header}
+        <ReviewStepForm week={week} step={4} backHref={href(3)}>
+          <p className="text-[15px] leading-relaxed text-ink-2">
+            For each live item: the <b>W</b>ish, the best <b>O</b>utcome, the main <b>O</b>bstacle inside you, then the <b>P</b>lan, an if-then
+            for next week.
+          </p>
+          {TRACKS.map((track) => {
+            const item = liveItemIn(items ?? [], track);
+            if (!item) return null;
+            const w = woop[track];
+            const plan = w?.plan_id ? planById.get(w.plan_id) : undefined;
+            const f = (name: string) => `${track}_${name}`;
+            return (
+              <fieldset key={track} className="flex flex-col gap-3 border-t border-rule pt-4">
+                <legend className="pb-2">
+                  <span className="text-sm text-ink-3">{TRACK_LABELS[track]}</span>
+                  <span className="block font-serif text-xl">{item.title}</span>
+                </legend>
+                <input type="hidden" name={f("present")} value="1" />
+                <input type="hidden" name={f("item_id")} value={item.id} />
+                <Field label="Wish" htmlFor={f("wish")}>
+                  <Textarea id={f("wish")} name={f("wish")} required rows={2} defaultValue={w?.wish ?? ""} />
+                </Field>
+                <Field label="Best outcome" htmlFor={f("outcome")}>
+                  <Textarea id={f("outcome")} name={f("outcome")} required rows={2} defaultValue={w?.outcome ?? ""} />
+                </Field>
+                <Field label="Main obstacle (inside you)" htmlFor={f("obstacle")}>
+                  <Textarea id={f("obstacle")} name={f("obstacle")} required rows={2} defaultValue={w?.obstacle ?? ""} />
+                </Field>
+                <p className="pt-1 text-sm font-medium text-ink-2">Plan: if…</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Day" htmlFor={f("plan_date")}>
+                    <Input id={f("plan_date")} name={f("plan_date")} type="date" required min={today} defaultValue={plan ? localDate(new Date(plan.trigger_at), tz) : defaultDate} />
+                  </Field>
+                  <Field label="Time" htmlFor={f("plan_time")}>
+                    <Input id={f("plan_time")} name={f("plan_time")} type="time" required defaultValue={plan ? localTime(new Date(plan.trigger_at), tz) : defaultTime} />
+                  </Field>
+                </div>
+                <Field label="Where (optional)" htmlFor={f("plan_place")}>
+                  <Input id={f("plan_place")} name={f("plan_place")} defaultValue={plan?.trigger_place ?? ""} placeholder="at my desk" />
+                </Field>
+                <Field label="…then I" htmlFor={f("plan_action")} hint="The exact first action, at least four words.">
+                  <Textarea id={f("plan_action")} name={f("plan_action")} required rows={2} defaultValue={plan?.action ?? ""} />
+                </Field>
+              </fieldset>
+            );
+          })}
+          {!(items ?? []).length ? (
+            <p className="text-ink-2">
+              Nothing is live yet, so there&apos;s nothing to plan per track. <Link href="/tracks" className="underline">Choose one in Tracks</Link>, or go on.
+            </p>
+          ) : null}
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 5: decisions ---------------------------------------------------------------------
+  if (step === 5) {
+    const { data: items } = await supabase
+      .from("items")
+      .select("id, track, status, title, park_reason, review_on, cycle_ends_on")
+      .in("status", ["live", "parked"]);
+    const live = (items ?? []).filter((i) => i.status === "live");
+    const dueParked = (items ?? []).filter((i) => i.status === "parked" && i.review_on !== null && i.review_on <= today);
+
+    return (
+      <>
+        {header}
+        {/* Item decisions happen right here, each with its own small form. They sit
+            outside the step's form because HTML doesn't allow a form inside a form. */}
+        <section className="mb-6 flex flex-col gap-4">
+          <h2 className="text-[15px] font-semibold">Promote, park or retire anything?</h2>
+          {live.map((i) => (
+            <div key={i.id} className="flex flex-col gap-2 border-t border-rule pt-3">
+              <p>
+                <span className="text-sm text-ink-3">{TRACK_LABELS[i.track]} · live</span>
+                <span className="block font-medium">{i.title}</span>
+              </p>
+              <LiveItemActions item={{ id: i.id, title: i.title }} today={today} pastGate={isPastGate(i, today)} />
+            </div>
+          ))}
+          {dueParked.length > 0 ? <h3 className="pt-2 text-sm font-medium text-accent">Parked and up for review</h3> : null}
+          {dueParked.map((i) => {
+            const occupant = liveItemIn(live, i.track);
+            return (
+              <div key={i.id} className="flex flex-col gap-2 border-t border-rule pt-3">
+                <p>
+                  <span className="text-sm text-ink-3">{TRACK_LABELS[i.track]} · parked since: {i.park_reason}</span>
+                  <span className="block font-medium">{i.title}</span>
+                </p>
+                <ParkedItemActions
+                  item={{ id: i.id, title: i.title }}
+                  occupant={occupant ? { id: occupant.id, title: occupant.title, pastGate: isPastGate(occupant, today) } : null}
+                  today={today}
+                  due
+                  reason={i.park_reason}
+                />
+              </div>
+            );
+          })}
+          {live.length === 0 && dueParked.length === 0 ? <p className="text-ink-2">Nothing live and nothing waiting for review.</p> : null}
+        </section>
+        <ReviewStepForm week={week} step={5} backHref={href(4)}>
+          <Field label="Decisions, in your words (optional)" htmlFor="decisions">
+            <Textarea id="decisions" name="decisions" rows={3} defaultValue={review?.decisions ?? ""} />
+          </Field>
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 6: finish -------------------------------------------------------------------------
+  return (
+    <>
+      {header}
+      <ReviewStepForm week={week} step={6} backHref={href(5)} nextLabel="Finish the review">
+        <p className="text-ink-2">
+          That&apos;s the week. Finishing stamps it as done. Your accountability partner sees that on Sunday evening, along with what you
+          shipped and next week&apos;s plans.
+        </p>
+      </ReviewStepForm>
+    </>
+  );
+}
+
+async function ReviewDone({ week, woop }: { week: string; woop: Woop }) {
+  const { supabase, tz } = await getViewer();
+  const planIds = Object.values(woop).map((w) => w?.plan_id).filter((id): id is string => Boolean(id));
+  const { data: plans } = planIds.length
+    ? await supabase.from("plans").select("id, trigger_at, trigger_place, action").in("id", planIds).order("trigger_at")
+    : { data: [] };
+  return (
+    <>
+      <header className="pb-6 pt-2">
+        <p className="text-sm text-ink-3">Week of {formatLocalDate(week, "d MMM")}</p>
+        <h1 className="font-serif text-[30px] leading-tight">Review done.</h1>
+      </header>
+      {plans && plans.length > 0 ? (
+        <section className="mb-6">
+          <h2 className="mb-2 text-[15px] font-semibold">Next week&apos;s plans</h2>
+          <ul className="flex flex-col gap-2">
+            {plans.map((p) => (
+              <li key={p.id} className="rounded-lg border border-rule px-4 py-3 text-[15px]">
+                <span className="text-ink-3">{formatLocalDate(localDate(new Date(p.trigger_at), tz), "EEE")} · </span>
+                {planSentence(p, tz)}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm text-ink-3">Each one will remind you at its time.</p>
+        </section>
+      ) : null}
+      <div className="grid grid-cols-2 gap-2">
+        <Link href="/" className={buttonStyles.primary}>
+          Back to Today
+        </Link>
+        <Link href={`/review?week=${week}&step=1`} className={buttonStyles.secondary}>
+          Edit answers
+        </Link>
+      </div>
+    </>
+  );
+}

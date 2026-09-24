@@ -105,6 +105,17 @@ export function mondayOf(date: LocalDate): LocalDate {
   return addDays(date, -daysSinceMonday);
 }
 
+/**
+ * The UTC instants where the user's calendar day `date` starts and ends
+ * (end is exclusive). For "what's on today?" queries against timestamptz columns.
+ */
+export function dayBounds(date: LocalDate, timeZone: string): { start: string; end: string } {
+  return {
+    start: zonedToUtc(date, "00:00", timeZone).toISOString(),
+    end: zonedToUtc(addDays(date, 1), "00:00", timeZone).toISOString(),
+  };
+}
+
 /** Whole days from `from` to `to` (positive if `to` is later). */
 export function daysBetween(from: LocalDate, to: LocalDate): number {
   const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);

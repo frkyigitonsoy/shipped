@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays,
+  dayBounds,
   dayOfWeek,
   daysBetween,
   isLocalDate,
@@ -75,6 +76,20 @@ describe("localDate / localDayOfWeek around midnight", () => {
     const morning = zonedToUtc(today, "09:00", IST);
     expect(morning.toISOString()).toBe("2026-09-26T06:00:00.000Z");
     expect(morning.getTime()).toBeGreaterThan(atMidnight.getTime());
+  });
+});
+
+describe("dayBounds: a local calendar day as a UTC range", () => {
+  it("Istanbul's 26 Sep runs from 25 Sep 21:00 UTC to 26 Sep 21:00 UTC", () => {
+    expect(dayBounds("2026-09-26", IST)).toEqual({
+      start: "2026-09-25T21:00:00.000Z",
+      end: "2026-09-26T21:00:00.000Z",
+    });
+  });
+
+  it("a DST-change day in London is 25 hours long", () => {
+    const { start, end } = dayBounds("2026-10-25", "Europe/London");
+    expect((Date.parse(end) - Date.parse(start)) / 3_600_000).toBe(25);
   });
 });
 

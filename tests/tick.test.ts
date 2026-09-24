@@ -10,8 +10,10 @@ import {
   dedupeKey,
   morningBody,
   partitionStale,
+  planIdFromKey,
   planNotification,
   planSentence,
+  skipReason,
   timerNotification,
   type NewNotification,
   type ScheduleItem,
@@ -174,5 +176,29 @@ describe("plan and timer notifications", () => {
     const again = timerNotification(USER, "stuck-1", new Date(start.getTime() + 10 * 60_000));
     expect(first.fire_at).toBe("2026-09-26T10:10:00.000Z");
     expect(first.dedupe_key).not.toBe(again.dedupe_key);
+  });
+});
+
+describe("last-second checks before sending", () => {
+  const tz = { timezone: "Europe/Istanbul", review_dow: 0 };
+
+  it("a plan marked done before its time isn't sent", () => {
+    expect(skipReason({ kind: "plan", fire_at: "2026-09-26T05:00:00Z" }, { planDone: true })).toBe("skipped: plan already done");
+    expect(skipReason({ kind: "plan", fire_at: "2026-09-26T05:00:00Z" }, { planDone: false })).toBeNull();
+  });
+
+  it("a review reminder is skipped if the review day was changed after it was created", () => {
+    const sunday18 = "2026-09-27T15:00:00Z"; // Sunday 18:00 in Istanbul
+    expect(skipReason({ kind: "review", fire_at: sunday18 }, { settings: tz })).toBeNull();
+    expect(skipReason({ kind: "review", fire_at: sunday18 }, { settings: { ...tz, review_dow: 6 } })).toBe("skipped: review day changed");
+  });
+
+  it("other kinds are always sent", () => {
+    expect(skipReason({ kind: "morning", fire_at: "2026-09-26T06:00:00Z" }, { settings: tz, planDone: true })).toBeNull();
+  });
+
+  it("reads the plan id out of a plan's dedupe key", () => {
+    expect(planIdFromKey(dedupeKey.plan("abc"))).toBe("abc");
+    expect(planIdFromKey("morning:2026-09-26")).toBeNull();
   });
 });

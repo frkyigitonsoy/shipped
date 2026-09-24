@@ -66,4 +66,58 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 **Why this way:** the `(app)` *route group* shares a layout without adding to the URL.
 **Question:** Today's query has no `where user_id = …`. Why does it still return only your row?
 
-*(Stops 11+ are added as M1–M4 land: tracks and the three-layer rule, the log, the scheduler, push, stuck, review, email, tests.)*
+### Stop 11: "Who is asking, and what is their today?"
+**Look at:** `lib/viewer.ts`, then `lib/actions/result.ts` and `lib/db-errors.ts`.
+**What it does:** every page and action starts from the same context (a client acting as you, your settings, *your* today) and ends with the same result shape.
+**Why this way:** one place computes "today" in your time zone, so no screen accidentally uses the server's clock. One result shape means the UI always knows how to show an error.
+**Question:** why do server actions call `findViewer()` (which returns null) while pages call `getViewer()` (which redirects)?
+
+### Stop 12: The three-layer rule, the middle layer
+**Look at:** `lib/actions/items.ts`, especially `makeRoom()` and `makeItemLive()`. Then ADR 0006.
+**What it does:** before a new item goes live, the current live item in that track is parked, retired or finished, *in that order*, and every step is checked against `lib/rules.ts` first.
+**Why this way:** demote first, then promote, so there's never a moment with two live items. And if a race slips through anyway, the database's index answers `23505`, which `dbFailure` turns into a sentence.
+**Question:** the current item is demoted and then the promotion fails (network drop). What state is the track in, and why is that acceptable?
+
+### Stop 13: The forced dialog, the UI layer
+**Look at:** `app/(app)/tracks/page.tsx` (the Server Component: reads items, works out the "occupant"), then `app/(app)/tracks/ItemControls.tsx` and `components/ResolutionFields.tsx` (Client Components: sheets and forms).
+**What it does:** "Make live" on a parked item opens a sheet. If the track is occupied, you must choose park (reason + date), retire (lesson) or done before you can submit. If the occupant is a bet past its gate, the only option is the gate review.
+**Why this way:** the page decides *what* to show on the server, where the data is. The interactive bits are small Client Components. `components/Sheet.tsx` uses the browser's native `<dialog>` for focus and Escape handling.
+**Question:** the UI already prevents a second live item. Name two ways a second-live request could still reach the server.
+
+### Stop 14: The log and the count
+**Look at:** `lib/actions/log.ts`, `app/(app)/log/page.tsx`, and the Today header in `app/(app)/page.tsx`. Then ARCHITECTURE.md → "(a) Saving a log entry".
+**What it does:** three lines a day, grouped by week with a plain count; Today shows the total as its one big number.
+**Why this way:** spec §1: the only number shown prominently is the total, which only goes up. The database backs that promise: users have no DELETE grant.
+**Question:** where does `entry_date` come from, and what would go wrong if it came from `new Date().toISOString().slice(0, 10)`?
+
+### Stop 15: The database self-test
+**Look at:** `supabase/tests/selftest.sql`, then RUNBOOK → "Check the rules in SQL".
+**What it does:** proves 22 database-level rules against the real database, acting as two users, a logged-out visitor and the scheduler, then undoes itself.
+**Why this way:** unit tests (`tests/`) never touch the database (ADR 0012), so this is how the SQL half of the rules is checked. The trick: an error raised at the end of a `do $$` block rolls back everything the block did.
+**Question:** check 10 tries to insert a row with someone else's `user_id`. Which part of the migration refuses it, and with which error code?
+
+### Stop 16: Notifications as pure decisions
+**Look at:** `lib/schedule.ts`, then `tests/tick.test.ts`.
+**What it does:** decides which reminders should exist today (`buildDailyNotifications`), what they say, their dedupe keys, whether a claimed one is too late (`partitionStale`), and whether it should still go out (`skipReason`).
+**Why this way:** these are the parts most likely to be subtly wrong (time zones, midnight, keys), so they're pure and tested. The route that uses them stays thin.
+**Question:** why is the date part of the key `gate_due:<item>:<date>`, when the item id alone seems unique enough?
+
+### Stop 17: The heart: `/api/tick`
+**Look at:** `app/api/tick/route.ts`, top to bottom. Then `claim_due_notifications` in the migration. Then ADRs 0007 and 0008.
+**What it does:** every minute: authenticate the caller, materialise, claim, skip what's stale or obsolete, send, record, log one JSON line.
+**Why this way:** each step is safe to repeat, so pg_cron can call it as often as it likes, and you can `curl` it by hand. It's the only file that uses the service-role key (spec rule 8).
+**Question:** a tick claims 10 notifications and then crashes before sending any. What happens to those 10, and why is that the intended behaviour?
+
+### Stop 18: Push, from the button to the buzz
+**Look at:** `app/(app)/settings/Notifications.tsx` (subscribing) → `lib/actions/push.ts` (saving) → `lib/push.ts` (sending) → `public/sw.js` (showing). Then ADR 0011.
+**What it does:** turns "Enable notifications" into a stored subscription, and a claimed row into a notification on the lock screen.
+**Why this way:** iOS rules shape it: the permission prompt must be the first `await` in the tap handler, push only works in the Home Screen app, and every push must show a notification.
+**Question:** why does `enable()` call `Notification.requestPermission()` before anything else, even before `navigator.serviceWorker.ready`?
+
+### Stop 19: Plans and the 10-minute timer
+**Look at:** `lib/actions/plans.ts`, `components/PlanControls.tsx`, `app/(app)/plans/[id]/`, `components/Countdown.tsx`.
+**What it does:** a plan writes its own reminder row when it's saved. Editing its time moves that row while it's unsent. "Start 10 minutes" schedules a "10 minutes done" push and shows a countdown.
+**Why this way:** the countdown computes "end minus now" instead of ticking down, so it's right after the phone sleeps, and the push arrives even if the app is closed.
+**Question:** you edit a plan's time *after* its reminder went out. Why doesn't a new reminder get scheduled, and which database rule would refuse it anyway?
+
+*(Stops 20+ are added as M3–M4 land: stuck, review, email.)*
