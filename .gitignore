@@ -1,0 +1,21 @@
+# dependencies
+/node_modules
+
+# Next.js build output
+/.next/
+/out/
+next-env.d.ts
+*.tsbuildinfo
+
+# secrets: real values live only in .env.local (never committed)
+.env*.local
+.env
+# cron.local.sql is generated with your real TICK_SECRET inside it
+supabase/cron.local.sql
+
+# Vercel CLI link folder
+.vercel
+
+# OS / editor noise
+.DS_Store
+npm-debug.log*
