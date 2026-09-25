@@ -40,11 +40,21 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Environment variable.** A named setting given to a program from outside its code (`TICK_SECRET=…`). Secrets live in environment variables so they never appear in the repository. Locally they're in `.env.local`; on Vercel they're set in the project settings.
 
+**Error boundary.** A React component that catches errors thrown while rendering the pages inside it and shows a fallback instead of a blank screen. Ours is `app/(app)/error.tsx`.
+
 **Foreign key.** A column whose value must match a row in another table (`plans.item_id` must be a real `items.id`). Postgres checks it on every write.
+
+**Forgiveness line.** A sentence you write for yourself (in Settings) and read in large type when you press "I'm stuck". The default: "Lost time is lost. Blaming myself won't get it back; the next 10 minutes might."
 
 **FOR UPDATE SKIP LOCKED.** SQL that locks the rows a query selects (`for update`) and skips rows another transaction has already locked (`skip locked`) instead of waiting. It's the core of the atomic claim.
 
+**Freeze protocol.** The "I'm stuck" flow: name the feeling, read your forgiveness line, shrink the step to 10 minutes, start a timer. `/stuck`.
+
+**Gate review / 6-week bet.** A build-track item is a bet with a fixed length (42 days). On day one you write its gates ("Continue if… / Kill if…"). On the gate date you must decide, continue or kill, before anything else can take the build slot.
+
 **Grant.** Permission for a database *role* to use a table or function at all (`grant select on items to authenticated`). Checked *before* row-level security.
+
+**Hydration.** The browser taking over server-rendered HTML and making it interactive. If the browser would render something different from the server (e.g. the current time), React warns about a "hydration mismatch". That's why the countdown only shows real numbers once it's in the browser.
 
 **IANA time zone.** A standard name for a region's clock rules, like `Europe/Istanbul` or `America/New_York`. Better than "UTC+3", because it knows the history and DST rules.
 
@@ -94,6 +104,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Resend.** An email-sending service with a simple API. We use it for the weekly partner email.
 
+**Retryable (failure).** A failure worth trying again because the cause is temporary (network, server busy). A non-retryable one (bad address) would fail the same way every time, so we record it instead.
+
 **Role (database role).** Who Postgres thinks is asking. Supabase requests arrive as `anon` (no login), `authenticated` (logged in) or `service_role` (the secret key, which bypasses RLS).
 
 **Route group.** A folder in parentheses, like `app/(app)/`, that groups pages under a shared layout without appearing in the URL.
@@ -122,11 +134,15 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Standalone (display mode).** A web app opened from the Home Screen, full screen, without Safari's address bar. iOS only allows push notifications in this mode.
 
+**startTransition / transition.** React's way of marking an update as "not urgent", so the screen stays responsive while it happens. Server actions called from buttons run inside one; `useTransition` also gives a `pending` flag.
+
 **Supabase.** A hosted platform around Postgres that adds authentication, an auto-generated API, scheduled jobs and secret storage. ADR 0003.
 
 **Tailwind CSS.** A styling approach where you compose small utility classes (`px-4 text-lg`) in the markup instead of writing separate CSS files. Version 4 keeps its design tokens in `app/globals.css`.
 
 **`timestamptz`.** Postgres's "timestamp with time zone" type. It stores an exact instant (internally in UTC) and converts on display. Every moment in this app uses it. ADR 0009.
+
+**timingSafeEqual.** A comparison that takes the same time however many characters match, so an attacker can't learn a secret by measuring response times. `/api/tick` uses it to check the tick secret.
 
 **Transaction.** A group of database statements that succeed or fail together; no one else sees a half-done state.
 
@@ -138,12 +154,22 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Unique constraint.** A rule that no two rows may have the same value(s) in given columns, e.g. `unique (user_id, dedupe_key)`.
 
+**useActionState.** A React hook that connects a form to a server action: it calls the action on submit and hands back the action's latest result (e.g. `{ ok: false, message }`) to show.
+
 **UTC (Coordinated Universal Time).** The world's reference clock, with no time zone offset and no DST. All instants are stored in UTC. ADR 0009.
+
+**VAPID.** The key pair that identifies our server to push services. The public key goes into each phone's subscription; the private key signs every push. ADR 0011.
 
 **Vault (Supabase Vault).** Encrypted storage for secrets inside the database. The cron job reads the tick secret from Vault, so the secret never appears in SQL text.
 
 **Vercel.** The hosting service that builds and runs the Next.js app. We use the free Hobby plan.
 
 **Vitest.** The test runner. `npm test` finds `tests/*.test.ts` and runs them.
+
+**Web Push.** The web standard for a server to send a notification to a browser or Home Screen app, even when it's closed, through the platform's push service (Apple's, Google's…). ADR 0011.
+
+**Week (in Shipped).** Monday to Sunday. `reviews.week_start` and the partner email's week are the Monday that started it.
+
+**WOOP.** Wish, Outcome, Obstacle, Plan: a planning method from psychology research. Name what you want, picture the best outcome, name the inner obstacle, then write an if-then plan for it. Step 4 of the weekly review.
 
 **Zod.** A library for describing the shape of data (a schema) and checking real input against it. Our forms and server actions share one set of zod schemas in `lib/schemas.ts`.

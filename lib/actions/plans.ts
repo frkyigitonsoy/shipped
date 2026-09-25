@@ -65,6 +65,10 @@ export async function markPlanDone(_prev: FormState, form: FormData): Promise<Fo
 /**
  * "Start 10 minutes" on a plan: schedules the "10 minutes done" notification
  * and returns the start instant, so the screen can count down from it.
+ *
+ * One timer per plan: if one is still pending (you tapped Start twice, or
+ * came back from Today), it's restarted instead of adding a second push, so
+ * the phone buzzes once, when the countdown on screen says 00:00.
  */
 export async function startPlanTimer(planId: string): Promise<ActionResult<{ startedAt: string }>> {
   const viewer = await findViewer();
@@ -76,9 +80,22 @@ export async function startPlanTimer(planId: string): Promise<ActionResult<{ sta
   if (!plan) return fail("That plan doesn't exist.");
 
   const startedAt = viewer.now;
-  const { error } = await viewer.supabase
+  const row = timerNotification(viewer.userId, plan.id, startedAt, `/plans/${plan.id}`);
+
+  // Restart a pending timer for this plan, if there is one…
+  const { data: moved, error: mErr } = await viewer.supabase
     .from("notifications")
-    .insert(timerNotification(viewer.userId, plan.id, startedAt, `/plans/${plan.id}`));
-  if (error) return dbFailure("startPlanTimer", error);
+    .update({ fire_at: row.fire_at })
+    .like("dedupe_key", `stuck_timer:${plan.id}:%`)
+    .is("sent_at", null)
+    .gt("fire_at", startedAt.toISOString())
+    .select("id");
+  if (mErr) return dbFailure("startPlanTimer", mErr);
+
+  // …otherwise schedule a new one.
+  if (!moved || moved.length === 0) {
+    const { error } = await viewer.supabase.from("notifications").insert(row);
+    if (error) return dbFailure("startPlanTimer", error);
+  }
   return ok({ startedAt: startedAt.toISOString() });
 }

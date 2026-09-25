@@ -10,6 +10,7 @@ import { createPlan, markPlanDone, startPlanTimer, updatePlan } from "@/lib/acti
 import { PLAN_ACTION_HINT } from "@/lib/rules";
 import type { LocalDate, LocalTime } from "@/lib/time";
 import { ActionForm } from "./ActionForm";
+import { callAction } from "./callAction";
 import { Sheet } from "./Sheet";
 import { SubmitButton } from "./SubmitButton";
 import { Button, Field, FormError, Input, Select, Textarea } from "./ui";
@@ -124,7 +125,7 @@ export function PlanRowActions({ planId, done, showStart = true }: { planId: str
   const start = () =>
     startTransition(async () => {
       setError(null);
-      const result = await startPlanTimer(planId);
+      const result = await callAction(() => startPlanTimer(planId));
       if (!result.ok) return setError(result.message);
       router.push(`/plans/${planId}`);
     });

@@ -35,6 +35,7 @@ select status_code, timed_out, error_msg, left(content, 200) as body, created
 | `200` + `{"materialised":…}` | the scheduler works; the problem is later in the chain | go to 5 |
 | `401` | the secret in Vault ≠ Vercel's `TICK_SECRET` | *Rotate the tick secret* below (sets both) |
 | `404` | wrong URL in the cron job | re-run SETUP step 7 with the production domain |
+| `500` + `scheduler not configured` | a setting is missing or malformed (often a VAPID key pasted with quotes, or public/private swapped) | Vercel → Logs names it; fix it in Vercel, redeploy. Nothing was claimed, so reminders wait instead of being lost |
 | `500` / `503` | the app crashed | Vercel → Project → **Logs**, filter `/api/tick` |
 | `timed_out = true` | the app took more than 30 s | Vercel logs; usually a cold start, and it retries next minute |
 | redirect to vercel.com / `401` with HTML | Deployment Protection on the production domain | Vercel → Settings → Deployment Protection → Standard |
@@ -44,6 +45,8 @@ select status_code, timed_out, error_msg, left(content, 200) as body, created
 select kind, dedupe_key, fire_at, sent_at, error from notifications order by fire_at desc limit 20;
 ```
 - `error = 'stale, skipped'`: it was more than 2 hours late (after downtime), so it was skipped on purpose.
+- `error` starts with `skipped:`: it was no longer relevant when its minute came (plan already done, timer stopped, gate already decided, parked item already handled, review day changed, or today's first plan fired at the same minute as the morning prompt). Working as intended.
+- `error` starts with `db:`: a database lookup failed during that tick. Check Supabase's status and logs; the next tick carries on normally.
 - `error` mentions `403`: the VAPID keys changed since the phone subscribed. Press *Enable notifications* again on the phone.
 - `error = 'no devices'`: no push subscription exists (see 6).
 

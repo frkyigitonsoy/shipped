@@ -35,7 +35,7 @@ export async function startStuck(
     .single();
   if (error) return dbFailure("startStuck", error);
 
-  const { error: nErr } = await viewer.supabase.from("notifications").insert(timerNotification(viewer.userId, event.id, startedAt, "/stuck"));
+  const { error: nErr } = await viewer.supabase.from("notifications").insert(timerNotification(viewer.userId, event.id, startedAt, `/stuck?resume=${event.id}`));
   if (nErr) return dbFailure("startStuck: notification", nErr);
 
   return ok({ id: event.id, startedAt: startedAt.toISOString(), tinyStep: parsed.data.tiny_step });
@@ -51,7 +51,7 @@ export async function anotherTen(id: string): Promise<ActionResult<{ startedAt: 
   if (!event) return fail("That session doesn't exist anymore. Start again from Today.");
 
   const startedAt = viewer.now;
-  const { error } = await viewer.supabase.from("notifications").insert(timerNotification(viewer.userId, event.id, startedAt, "/stuck"));
+  const { error } = await viewer.supabase.from("notifications").insert(timerNotification(viewer.userId, event.id, startedAt, `/stuck?resume=${event.id}`));
   if (error) return dbFailure("anotherTen", error);
   return ok({ startedAt: startedAt.toISOString() });
 }

@@ -116,6 +116,16 @@ export function dayBounds(date: LocalDate, timeZone: string): { start: string; e
   };
 }
 
+/**
+ * The week a weekly review (and the partner email) done on `date` is about:
+ * the Monday–Sunday week with most of its days already behind you.
+ *   Thursday–Sunday -> this week (so a Sunday review covers Mon–Sun just ending);
+ *   Monday–Wednesday -> last week (a Monday review looks back, not at a new week).
+ */
+export function reviewWeekOf(date: LocalDate): LocalDate {
+  return mondayOf(addDays(date, -3));
+}
+
 /** Whole days from `from` to `to` (positive if `to` is later). */
 export function daysBetween(from: LocalDate, to: LocalDate): number {
   const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);

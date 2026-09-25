@@ -7,13 +7,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BUILD_CYCLE_DAYS, isPastGate } from "@/lib/rules";
 import { addDays, daysBetween, formatLocalDate } from "@/lib/time";
+import { safeNext } from "@/lib/safe-next";
 import { getViewer } from "@/lib/viewer";
 import { GateForm } from "./GateForm";
 
 export const metadata: Metadata = { title: "Gate review" };
 
-export default async function GatePage({ params }: PageProps<"/tracks/[id]/gate">) {
+export default async function GatePage({ params, searchParams }: PageProps<"/tracks/[id]/gate">) {
   const { id } = await params;
+  // Opened from the weekly review? Go back there afterwards, not to /tracks.
+  const { back: rawBack } = await searchParams;
+  const back = typeof rawBack === "string" && rawBack.startsWith("/review") ? safeNext(rawBack) : "/tracks";
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const { supabase, today } = await getViewer();
 
@@ -29,8 +33,8 @@ export default async function GatePage({ params }: PageProps<"/tracks/[id]/gate"
 
   return (
     <>
-      <Link href="/tracks" className="inline-flex min-h-11 items-center text-sm text-ink-2">
-        ‹ Tracks
+      <Link href={back} className="inline-flex min-h-11 items-center text-sm text-ink-2">
+        {back === "/tracks" ? "‹ Tracks" : "‹ Review"}
       </Link>
       <header className="pb-6 pt-2">
         <p className="text-sm text-ink-3">Gate review</p>
@@ -52,7 +56,7 @@ export default async function GatePage({ params }: PageProps<"/tracks/[id]/gate"
       </section>
 
       {item.status === "live" ? (
-        <GateForm itemId={item.id} />
+        <GateForm itemId={item.id} returnTo={back} />
       ) : (
         <p className="text-ink-2">This bet isn&apos;t live any more, so there&apos;s no gate to decide.</p>
       )}

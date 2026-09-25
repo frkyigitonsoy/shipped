@@ -6,6 +6,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { startPlanTimer } from "@/lib/actions/plans";
+import { callAction } from "@/components/callAction";
 import { Countdown } from "@/components/Countdown";
 import { Button, FormError, buttonStyles } from "@/components/ui";
 
@@ -18,7 +19,7 @@ export function PlanTimer({ planId, action, activeStartedAt }: { planId: string;
   const start = () =>
     startTransition(async () => {
       setError(null);
-      const result = await startPlanTimer(planId);
+      const result = await callAction(() => startPlanTimer(planId));
       if (!result.ok) return setError(result.message);
       setFinished(false);
       setStartedAt(result.data.startedAt);

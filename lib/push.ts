@@ -31,6 +31,16 @@ export type PushOutcome =
 
 let configured = false;
 
+/**
+ * Check the VAPID keys and remember them. Throws (with a plain message) if a key
+ * is missing or malformed, e.g. the public and private keys swapped. The
+ * scheduler calls this *before* claiming anything, so a bad key never turns
+ * claimed reminders into lost ones.
+ */
+export function ensurePushConfigured(): void {
+  configure();
+}
+
 function configure() {
   if (configured) return;
   const env = requireEnv(["NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"], "Push notifications");

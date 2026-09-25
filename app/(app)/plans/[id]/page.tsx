@@ -6,7 +6,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EditPlanButton, PlanRowActions } from "@/components/PlanControls";
-import { planSentence, TIMER_MINUTES } from "@/lib/schedule";
+import { planSentence, TIMER_MINUTES, TIMER_RESUME_MS } from "@/lib/schedule";
 import { formatInstant, localDate, localTime } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 import { PlanTimer } from "./PlanTimer";
@@ -22,12 +22,14 @@ export default async function PlanPage({ params }: PageProps<"/plans/[id]">) {
 
   const [{ data: plan }, { data: timer }, { data: items }] = await Promise.all([
     supabase.from("plans").select("id, user_id, trigger_at, trigger_place, action, done_at, item_id, items(title)").eq("id", id).maybeSingle(),
-    // Is a 10-minute timer for this plan still running? Its reminder row tells us.
+    // Is a 10-minute timer for this plan running, or did one just end? Its
+    // reminder row tells us. "Just ended" matters: tapping the "10 minutes done"
+    // push lands here, and should offer "Log it" and "Another 10".
     supabase
       .from("notifications")
       .select("fire_at")
       .like("dedupe_key", `stuck_timer:${id}:%`)
-      .gt("fire_at", now.toISOString())
+      .gt("fire_at", new Date(now.getTime() - TIMER_RESUME_MS).toISOString())
       .order("fire_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -36,6 +38,13 @@ export default async function PlanPage({ params }: PageProps<"/plans/[id]">) {
   if (!plan) notFound();
 
   const activeStartedAt = timer ? new Date(new Date(timer.fire_at).getTime() - TIMER_MINUTES * 60_000).toISOString() : null;
+
+  // The item picker lists live items. If this plan is linked to one that's no
+  // longer live, keep it in the list, or saving a new time would unlink it.
+  const itemOptions = [...(items ?? [])];
+  if (plan.item_id && plan.items && !itemOptions.some((i) => i.id === plan.item_id)) {
+    itemOptions.push({ id: plan.item_id, title: plan.items.title });
+  }
 
   return (
     <>
@@ -66,7 +75,7 @@ export default async function PlanPage({ params }: PageProps<"/plans/[id]">) {
                 action: plan.action,
                 item_id: plan.item_id,
               }}
-              items={items ?? []}
+              items={itemOptions}
               today={today}
             />
           </div>

@@ -28,6 +28,7 @@ npm run dev                  # http://localhost:3000
 | `npm test` | unit tests (rules, time zones, scheduler, code boundaries) |
 | `npm run typecheck` | TypeScript over the whole project |
 | `npm run check` | both of the above; run before every commit |
+| `npm run check:docs` | the docs still match the code: every `file:line` in the tour, every ADR, the glossary order |
 | `npm run build` | production build (what Vercel runs) |
 | `npm run icons` | regenerate the app icons in `public/icons/` |
 | `npm run cron-sql -- <url>` | generate the scheduler SQL with your real secret (SETUP step 7) |

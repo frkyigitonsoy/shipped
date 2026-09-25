@@ -3,20 +3,24 @@
  * and a window into what the scheduler has been doing (spec §12).
  */
 import type { Metadata } from "next";
-import { signOut } from "@/lib/actions/auth";
 import { publicEnv } from "@/lib/env";
-import { formatInstant } from "@/lib/time";
+import { PARTNER_EMAIL_TIME } from "@/lib/partner-email";
+import { formatInstant, formatLocalDate } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 import { PageHeader, Section } from "@/components/ui";
 import { Notifications } from "./Notifications";
+import { PartnerEmailTests } from "./PartnerEmail";
 import { SettingsForm } from "./SettingsForm";
+import { SignOutButton } from "./SignOutButton";
 
 export const metadata: Metadata = { title: "Settings" };
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default async function SettingsPage() {
   const { supabase, settings, tz, now } = await getViewer();
 
-  const [{ data: claims }, { data: recent }, { data: upcoming }] = await Promise.all([
+  const [{ data: claims }, { data: recent }, { data: upcoming }, { data: lastEmail }] = await Promise.all([
     supabase.auth.getClaims(),
     supabase
       .from("notifications")
@@ -31,6 +35,7 @@ export default async function SettingsPage() {
       .gt("fire_at", now.toISOString())
       .order("fire_at")
       .limit(3),
+    supabase.from("partner_emails").select("week_start, sent_at, error").order("week_start", { ascending: false }).limit(1).maybeSingle(),
   ]);
   const email = claims?.claims.email;
   const timeZones = Intl.supportedValuesOf("timeZone");
@@ -42,6 +47,27 @@ export default async function SettingsPage() {
 
       <Section title="Your rhythm">
         <SettingsForm settings={settings} timeZones={timeZones} />
+      </Section>
+
+      <Section title="Weekly partner email">
+        <p className="mb-3 text-[15px] leading-relaxed text-ink-2">
+          {settings.partner_email ? (
+            <>
+              Every {DAY_NAMES[settings.review_dow]} from {PARTNER_EMAIL_TIME}, {settings.partner_name || "your partner"} (
+              {settings.partner_email}) gets your week, whether or not you did the review.
+            </>
+          ) : (
+            <>Add a partner and their email above, and they&apos;ll get a short summary of your week, every week.</>
+          )}
+        </p>
+        {lastEmail ? (
+          <p className={lastEmail.error ? "mb-3 text-sm text-accent" : "mb-3 text-sm text-ink-3"}>
+            {lastEmail.error
+              ? `The email for the week of ${formatLocalDate(lastEmail.week_start, "d MMM")} couldn't be sent: ${lastEmail.error}`
+              : `Last sent: the week of ${formatLocalDate(lastEmail.week_start, "d MMM")}, on ${formatInstant(lastEmail.sent_at, tz, "EEE d MMM, HH:mm")}.`}
+          </p>
+        ) : null}
+        <PartnerEmailTests partnerEmail={settings.partner_email} />
       </Section>
 
       <Section title="Notifications on this device">
@@ -90,11 +116,9 @@ export default async function SettingsPage() {
         <p className="text-ink-2">
           Logged in as <span className="text-ink">{email ?? "you"}</span>.
         </p>
-        <form action={signOut} className="mt-3">
-          <button type="submit" className="min-h-12 text-[15px] text-ink-2 underline underline-offset-4">
-            Sign out on this device
-          </button>
-        </form>
+        <div className="mt-3">
+          <SignOutButton />
+        </div>
       </Section>
     </>
   );

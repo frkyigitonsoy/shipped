@@ -9,7 +9,7 @@
 import Link from "next/link";
 import { AddPlanButton, PlanRowActions } from "@/components/PlanControls";
 import { TRACK_LABELS, TRACKS, isPastGate, liveItemIn } from "@/lib/rules";
-import { dayBounds, formatInstant, localDate, localDayOfWeek, localTime, mondayOf } from "@/lib/time";
+import { dayBounds, formatInstant, localDate, localDayOfWeek, localTime, reviewWeekOf } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 
 export default async function TodayPage() {
@@ -28,7 +28,7 @@ export default async function TodayPage() {
       .gte("trigger_at", start)
       .lt("trigger_at", end)
       .order("trigger_at"),
-    supabase.from("reviews").select("completed_at").eq("week_start", mondayOf(today)).maybeSingle(),
+    supabase.from("reviews").select("completed_at").eq("week_start", reviewWeekOf(today)).maybeSingle(),
   ]);
   const shipped = count ?? 0;
   const all = items ?? [];

@@ -70,6 +70,12 @@ export const DAY_REMINDER_TIME = "09:00";
 export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 /** Length of a freeze-protocol timer. */
 export const TIMER_MINUTES = 10;
+/**
+ * How long after a timer ends its screen still offers "Log it / Another 10"
+ * (e.g. when you tap the "10 minutes done" push a while later). Matches the
+ * 2-hour stale rule: a push older than that is never delivered anyway.
+ */
+export const TIMER_RESUME_MS = STALE_AFTER_MS;
 
 export const COPY = {
   morningNoPlan: "No plan for today. Take 2 minutes to write one.",
@@ -236,18 +242,60 @@ export function planIdFromKey(dedupe: string): string | null {
 }
 
 /**
+ * "stuck_timer:<sourceId>:<startedAt>" -> "<sourceId>" (a stuck event or a plan).
+ * The start time contains colons too, but a uuid doesn't, so segment 1 is the id.
+ */
+export function timerSourceFromKey(dedupe: string): string | null {
+  return dedupe.startsWith("stuck_timer:") ? (dedupe.split(":")[1] ?? null) : null;
+}
+
+/** "gate_due:<itemId>:<date>" / "park_review:<itemId>:<date>" -> { itemId, date }. */
+export function itemRefFromKey(dedupe: string): { itemId: string; date: LocalDate } | null {
+  const m = /^(?:gate_due|park_review):([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(dedupe);
+  return m ? { itemId: m[1]!, date: m[2]! } : null;
+}
+
+/** The date a daily reminder is for: the last segment of its key ("morning:2026-09-26"). */
+export function dateFromKey(dedupe: string): LocalDate | null {
+  const last = dedupe.split(":").at(-1) ?? "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(last) ? last : null;
+}
+
+export type SkipContext = {
+  settings?: Pick<UserSchedule, "timezone" | "review_dow">;
+  /** plan reminders: has the plan been marked done? */
+  planDone?: boolean;
+  /** 10-minute timers: has the session (or plan) behind it been closed? */
+  timerClosed?: boolean;
+  /** gate and park reminders: the item as it is now (null = no longer live or parked). */
+  item?: Pick<ScheduleItem, "track" | "status" | "cycle_ends_on" | "review_on"> | null;
+};
+
+/**
  * Should a claimed notification still go out? Things can change between the
  * moment a row was created and the minute it fires. Returns a reason to skip,
- * or null to send.
+ * or null to send. (Users can't cancel notification rows themselves; the
+ * database only lets them move unsent ones. So the scheduler checks here.)
  */
-export function skipReason(
-  row: { kind: string; fire_at: string },
-  context: { settings?: Pick<UserSchedule, "timezone" | "review_dow">; planDone?: boolean },
-): string | null {
+export function skipReason(row: { kind: string; fire_at: string; dedupe_key: string }, context: SkipContext): string | null {
   if (row.kind === "plan" && context.planDone) return "skipped: plan already done";
+  if (row.kind === "stuck_timer" && context.timerClosed) return "skipped: timer stopped";
   if (row.kind === "review" && context.settings) {
     const dow = localDayOfWeek(new Date(row.fire_at), context.settings.timezone);
     if (dow !== context.settings.review_dow) return "skipped: review day changed";
+  }
+  if (row.kind === "gate_due" || row.kind === "park_review") {
+    const ref = itemRefFromKey(row.dedupe_key);
+    const it = context.item;
+    // Only remind about the gate if the bet is still live with *this* gate date
+    // (continue moves the date; kill retires it).
+    if (row.kind === "gate_due" && !(it && it.track === "build" && it.status === "live" && it.cycle_ends_on === ref?.date)) {
+      return "skipped: gate already decided";
+    }
+    // Only remind about a parked item if it's still parked for review *today*.
+    if (row.kind === "park_review" && !(it && it.status === "parked" && it.review_on === ref?.date)) {
+      return "skipped: parked item already handled";
+    }
   }
   return null;
 }

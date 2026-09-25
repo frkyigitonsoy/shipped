@@ -11,6 +11,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { anotherTen, finishStuck, startStuck } from "@/lib/actions/stuck";
 import { ActionForm } from "@/components/ActionForm";
+import { callAction } from "@/components/callAction";
 import { Countdown } from "@/components/Countdown";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Button, FormError, Textarea } from "@/components/ui";
@@ -37,21 +38,33 @@ export function StuckFlow({ forgiveness, active }: { forgiveness: string; active
   if (session) {
     const logIt = () =>
       startTransition(async () => {
-        await finishStuck(session.id, true);
+        const result = await callAction(() => finishStuck(session.id, true));
+        if (!result.ok) return setError(result.message);
         router.push(`/log?moved=${encodeURIComponent(session.tinyStep)}`);
       });
     const again = () =>
       startTransition(async () => {
         setError(null);
-        const result = await anotherTen(session.id);
+        const result = await callAction(() => anotherTen(session.id));
         if (!result.ok) return setError(result.message);
         setFinished(false);
         setSession({ ...session, startedAt: result.data.startedAt });
       });
     const stop = () =>
       startTransition(async () => {
-        await finishStuck(session.id, false);
+        const result = await callAction(() => finishStuck(session.id, false));
+        if (!result.ok) return setError(result.message);
         router.push("/");
+      });
+    // Stuck on something new: close this session and begin again at step 1.
+    const startOver = () =>
+      startTransition(async () => {
+        const result = await callAction(() => finishStuck(session.id, finished));
+        if (!result.ok) return setError(result.message);
+        setSession(null);
+        setFinished(false);
+        setFeeling(null);
+        setStep(1);
       });
 
     return (
@@ -70,9 +83,14 @@ export function StuckFlow({ forgiveness, active }: { forgiveness: string; active
           <p className="text-center text-sm text-ink-3">Only this. Your phone will buzz when the ten minutes are up.</p>
         )}
         <FormError message={error} />
-        <Button variant="quiet" onClick={stop} disabled={pending} className="self-center text-sm">
-          Stop for now
-        </Button>
+        <div className="flex justify-center gap-2">
+          <Button variant="quiet" onClick={stop} disabled={pending} className="text-sm">
+            Stop for now
+          </Button>
+          <Button variant="quiet" onClick={startOver} disabled={pending} className="text-sm">
+            Stuck on something else
+          </Button>
+        </div>
       </div>
     );
   }

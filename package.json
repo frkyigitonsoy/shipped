@@ -16,7 +16,8 @@
     "check": "next typegen && tsc --noEmit && vitest run",
     "icons": "node scripts/generate-icons.mjs",
     "cron-sql": "node scripts/make-cron-sql.mjs",
-    "vercel-env": "node scripts/vercel-env.mjs"
+    "vercel-env": "node scripts/vercel-env.mjs",
+    "check:docs": "node scripts/check-docs.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

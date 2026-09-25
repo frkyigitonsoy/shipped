@@ -26,13 +26,28 @@ export type Occupant = (ItemRef & { pastGate: boolean }) | null;
 // Live item: Park / Retire / Done
 // ---------------------------------------------------------------------------
 
-export function LiveItemActions({ item, today, pastGate }: { item: ItemRef; today: LocalDate; pastGate: boolean }) {
+/** The gate review page, remembering where to come back to (e.g. the weekly review). */
+function gateHref(itemId: string, gateReturn?: string) {
+  return gateReturn ? `/tracks/${itemId}/gate?back=${encodeURIComponent(gateReturn)}` : `/tracks/${itemId}/gate`;
+}
+
+export function LiveItemActions({
+  item,
+  today,
+  pastGate,
+  gateReturn,
+}: {
+  item: ItemRef;
+  today: LocalDate;
+  pastGate: boolean;
+  gateReturn?: string;
+}) {
   const [open, setOpen] = useState<"park" | "retire" | "done" | null>(null);
   const close = () => setOpen(null);
 
   if (pastGate) {
     return (
-      <Link href={`/tracks/${item.id}/gate`} className={cx(buttonStyles.primary, "w-full")}>
+      <Link href={gateHref(item.id, gateReturn)} className={cx(buttonStyles.primary, "w-full")}>
         Do the gate review
       </Link>
     );
@@ -103,6 +118,7 @@ export function ParkedItemActions({
   today,
   due = false,
   reason = null,
+  gateReturn,
 }: {
   item: ItemRef;
   occupant: Occupant;
@@ -110,6 +126,7 @@ export function ParkedItemActions({
   /** Up for review: also offer "keep parked" (a new review date). */
   due?: boolean;
   reason?: string | null;
+  gateReturn?: string;
 }) {
   const [open, setOpen] = useState<"live" | "retire" | "keep" | null>(null);
   const close = () => setOpen(null);
@@ -136,7 +153,7 @@ export function ParkedItemActions({
 
       <Sheet open={open === "live"} onClose={close} title={`Make “${item.title}” live`}>
         {occupant?.pastGate ? (
-          <GateBlocked occupant={occupant} />
+          <GateBlocked occupant={occupant} gateReturn={gateReturn} />
         ) : (
           <ActionForm
             action={makeItemLive}
@@ -159,14 +176,14 @@ export function ParkedItemActions({
   );
 }
 
-function GateBlocked({ occupant }: { occupant: ItemRef }) {
+function GateBlocked({ occupant, gateReturn }: { occupant: ItemRef; gateReturn?: string }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-ink-2">
         &ldquo;{occupant.title}&rdquo; reached its six-week gate. Decide on it first (continue or kill), then the build
         slot is yours to fill.
       </p>
-      <Link href={`/tracks/${occupant.id}/gate`} className={buttonStyles.primary}>
+      <Link href={gateHref(occupant.id, gateReturn)} className={buttonStyles.primary}>
         Do the gate review
       </Link>
     </div>

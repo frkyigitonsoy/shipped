@@ -2,16 +2,16 @@
 /**
  * Saving settings (spec §9.7): times, time zone, names, the forgiveness line.
  *
- * Recurring reminders for *today* may already exist (the scheduler creates
- * them at the first tick after midnight). If you move your morning time from
- * 09:00 to 08:00 at 07:00, today's unsent morning reminder moves too. Users may
- * update their own *unsent* notification rows; sent ones are history.
+ * Daily reminders for today may already exist (the scheduler creates them at
+ * the first tick after local midnight). If you move your morning time from
+ * 09:00 to 08:00 at 07:00, or change time zone, every unsent reminder moves to
+ * match. Users may update their own *unsent* notification rows; sent ones are history.
  */
 import { dbFailure } from "@/lib/db-errors";
 import { refreshAll } from "@/lib/refresh";
-import { dedupeKey } from "@/lib/schedule";
+import { DAY_REMINDER_TIME, dateFromKey } from "@/lib/schedule";
 import { firstIssue, formToObject, settingsSchema } from "@/lib/schemas";
-import { localDate, zonedToUtc } from "@/lib/time";
+import { zonedToUtc } from "@/lib/time";
 import { findViewer } from "@/lib/viewer";
 import { fail, ok, type FormState } from "./result";
 
@@ -39,22 +39,38 @@ export async function saveSettings(_prev: FormState, form: FormData): Promise<Fo
     .eq("user_id", viewer.userId);
   if (error) return dbFailure("saveSettings", error);
 
-  // Re-time today's recurring reminders that haven't gone out yet.
-  const today = localDate(viewer.now, s.timezone);
-  const moves = [
-    { key: dedupeKey.morning(today), time: s.morning_time },
-    { key: dedupeKey.evening(today), time: s.evening_time },
-    { key: dedupeKey.review(today), time: s.review_time },
-  ];
-  for (const m of moves) {
-    await viewer.supabase
+  // Re-time every daily reminder that hasn't gone out yet, using the date in its
+  // own key ("morning:2026-09-26"). Times, and above all the time zone, may have
+  // changed. Moving to New York at 02:00 Istanbul time must turn tomorrow's
+  // 09:00-Istanbul row into 09:00-New-York, not leave it firing at 02:00 EDT.
+  // A row whose new time is already long past is skipped by the scheduler's
+  // stale rule instead of arriving in the middle of the night.
+  const timeFor: Record<string, string> = {
+    morning: s.morning_time,
+    evening: s.evening_time,
+    review: s.review_time,
+    gate_due: DAY_REMINDER_TIME,
+    park_review: DAY_REMINDER_TIME,
+  };
+  const { data: pending, error: pErr } = await viewer.supabase
+    .from("notifications")
+    .select("id, kind, dedupe_key")
+    .in("kind", Object.keys(timeFor))
+    .is("sent_at", null);
+  if (pErr) return dbFailure("saveSettings: reminders", pErr);
+  for (const row of pending ?? []) {
+    const date = dateFromKey(row.dedupe_key);
+    const time = timeFor[row.kind];
+    if (!date || !time) continue;
+    const { error: mErr } = await viewer.supabase
       .from("notifications")
-      .update({ fire_at: zonedToUtc(today, m.time, s.timezone).toISOString() })
-      .eq("dedupe_key", m.key)
+      .update({ fire_at: zonedToUtc(date, time, s.timezone).toISOString() })
+      .eq("id", row.id)
       .is("sent_at", null);
+    if (mErr) return dbFailure("saveSettings: reminders", mErr);
   }
   // (If today stops being review day, the scheduler notices at send time and
-  // skips the pending review reminder; see app/api/tick/route.ts.)
+  // skips the pending review reminder; see skipReason in lib/schedule.ts.)
 
   refreshAll();
   return ok(null);

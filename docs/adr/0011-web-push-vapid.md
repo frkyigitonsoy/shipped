@@ -32,7 +32,10 @@ How **Web Push** works, in three parties:
 
 Option A.
 - `lib/push.ts` wraps `web-push`: it sets the VAPID details once and sends one payload to all of a user's subscriptions.
-- `public/sw.js` handles `push` (always shows a notification, because iOS may revoke a subscription whose pushes show nothing) and `notificationclick` (focuses the open app and navigates, or opens it at the notification's URL).
+- `public/sw.js` handles `push` and `notificationclick`:
+  - `push` **always** shows a notification and never lets a promise reject. WebKit counts a push that shows nothing (or whose handler rejects) as "silent", and after 3 silent pushes it deletes all of the site's subscriptions.
+  - `notificationclick` focuses the open app and navigates, or opens it at the notification's URL. It does no network calls first, because iOS treats the tap as a user gesture for only ~2 seconds.
+  - The notification `tag` is set to the dedupe key. Browsers that honour tags replace a repeat instead of stacking it, but **iOS ignores tags**, so "at most once" is the database's job (ADR 0008), not the phone's.
 - `/settings` has **Enable notifications**. It calls `Notification.requestPermission()` directly inside the tap handler (iOS requires a user gesture), subscribes with the VAPID public key, and saves the subscription through a server action. **Send test notification** sends one immediately.
 - When a push fails with 404 or 410 ("this subscription no longer exists"), the subscription row is deleted. Any other failure is written to the notification's `error` column, with no retry loop (ADR 0008).
 

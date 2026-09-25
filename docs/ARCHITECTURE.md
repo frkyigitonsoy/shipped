@@ -40,10 +40,10 @@ Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supaba
 | **Server actions** | `lib/actions/*.ts` | Every change you make (save, park, plan…): check you're logged in, validate with zod, apply the rule from `lib/rules.ts`, write, and return `{ok, data}` or `{ok:false, message}`. |
 | **Business rules** | `lib/rules.ts` | "One live item per track", "parking needs a reason", "a plan needs 4+ words", gates. Pure functions, tested. |
 | **Time** | `lib/time.ts` | Everything that turns "09:00 in Istanbul" into a UTC instant, and back. Pure, tested. |
-| **Scheduler** | `app/api/tick/route.ts` + `lib/schedule.ts` | Every minute: create today's reminders, claim the due ones, send them, and on Sunday evening send the partner email. |
+| **Scheduler** | `app/api/tick/route.ts` + `lib/schedule.ts` | Every minute: create today's reminders, claim the due ones, skip what's stale or no longer relevant, send the rest, and on review-day evening send the partner email. |
 | **Push** | `lib/push.ts`, `public/sw.js` | Encrypt and send to the phone; show the notification and open the right screen on tap. |
-| **Email** | `lib/email.ts` | Build and send the weekly partner summary via Resend. |
-| **Database** | `supabase/migrations/0001_init.sql` | Tables, the rules the data must obey (constraints), who may see what (RLS), and the atomic claim function. |
+| **Email** | `lib/email.ts`, `lib/partner-email.ts` | Gather the week, build the partner summary (pure, tested), and send it via Resend. |
+| **Database** | `supabase/migrations/` (`0001_init.sql`, `0002_partner_email_error.sql`) | Tables, the rules the data must obey (constraints), who may see what (RLS), and the atomic claim function. `supabase/tests/selftest.sql` proves it. |
 | **Clock** | `pg_cron` in Supabase (`supabase/cron.sql`) | Knocks on `/api/tick` every minute. |
 
 ## Four ideas that explain most of the code
@@ -89,7 +89,7 @@ On Monday evening you add a plan: *If Tuesday 07:30 at my desk, then I open the 
 **Tuesday, the first tick at or after 07:30 local (04:30 UTC):**
 6. **Claim**: `claim_due_notifications(50)` runs one SQL statement: find unsent rows with `fire_at <= now()`, lock them (`for update skip locked`), stamp `sent_at = now()`, and return them. Our row is now claimed by this tick alone. A second tick running at the same moment skips it.
 7. **Stale check**: the row is a few seconds late, not more than 2 hours, so it will be sent.
-8. **Last-second checks**: `skipReason` asks whether the plan was already marked done. If you'd tapped **Done** on Monday night, the row gets `error = 'skipped: plan already done'` and nothing is sent.
+8. **Last-second checks**: `skipReason` asks whether anything changed since the row was created. If you'd tapped **Done** on Monday night, the row gets `error = 'skipped: plan already done'` and nothing is sent. (The same check stops a timer you stopped, a gate you already decided, a parked item you already handled, and a review day you moved.)
 9. **Send**: the route loads your push subscriptions (one per device you enabled) and calls `sendPush` (`lib/push.ts`). `web-push` encrypts `{title, body, url: "/plans/<id>"}` for each device and POSTs it to Apple's push service, signed with the VAPID private key (ADR 0011).
 10. **Record**: if at least one device accepted it, `sent` goes up by one. If Apple says a device is gone (404/410), that subscription row is deleted. Any other failure is written to the row's `error` and **not retried** (at most once, ADR 0008). The route logs one line: `{"materialised":0,"sent":1,"failed":0,"ms":180}`.
 
@@ -100,7 +100,21 @@ On Monday evening you add a plan: *If Tuesday 07:30 at my desk, then I open the 
 What makes this safe to run every minute, forever: step 5 can't create a duplicate (unique dedupe key), step 6 can't hand the same row to two ticks (atomic claim), and step 7 stops a burst of old reminders after downtime.
 
 ### (c) The Sunday partner email
-*Written in M4, once the email exists.*
+
+It's Sunday (your review day). Whether or not you did the review, your partner gets your week (spec §1.7).
+
+1. **Every minute**, pg_cron calls `/api/tick` exactly as in trace (b). Steps 1–3 run as always.
+2. **Step 4 in `app/api/tick/route.ts`** looks at every user with a `partner_email`: is it their review day (`localDayOfWeek(now, tz) === review_dow`), and is it 21:00 or later there (`localTime(now, tz) >= "21:00"`)? Before 21:00 nothing happens. At 21:00 the week is `mondayOf(today)`, the Monday that started it.
+3. **Claim the week.** It inserts `(user_id, week_start)` into `partner_emails` with "on conflict do nothing". The primary key lets exactly one insert succeed. The tick at 21:00 gets the row back; the ticks at 21:01, 21:02… get nothing and move on. It's the same at-most-once trick as the notification claim (ADR 0008).
+4. **Compose.** `composePartnerEmail` (`lib/partner-email.ts`) gathers the week with five queries, filtered by your `user_id` (the scheduler uses the service role, which sees everyone): was this week's review completed; the week's log entries; what's live; next week's plans; gate decisions made this week. `buildPartnerEmail` (`lib/email.ts`, pure and tested) turns that into plain text. The subject is "Yiğit's week — 21–27 Sep 2026".
+5. **Send.** `sendEmail` calls Resend with an **idempotency key** `partner-email/<user>/<week>`. If the same key arrives twice within 24 hours, Resend sends once: a second guard, in case two ticks ever raced past step 3.
+6. **Record the outcome.**
+   - Sent: the row stays, and Settings shows "Last sent: the week of 21 Sep".
+   - A temporary failure (network, Resend down, rate limit): the row is deleted, so the next tick tries again. After midnight it's no longer review day, so it stops.
+   - A permanent failure (for example the test sender refusing your partner's address): the row stays with `error` filled in (migration 0002). It's not retried, and Settings shows the reason in orange.
+7. A one-line JSON log (`{"partner_email":"sent","week":"2026-09-21"}`) shows up in Vercel's logs.
+
+The **Preview to me / Test to partner** buttons in Settings call `sendPartnerEmailTest` (`lib/actions/email.ts`). It composes the same email *as you* (through RLS, no service role), marks it `[Test]`, and doesn't touch `partner_emails`, so a test never counts as the week's real email.
 
 ## What happens where, at a glance
 

@@ -6,7 +6,7 @@
 
 The app needs pages (Today, Tracks, Log…), code that runs only on a server (checking the login, talking to the database with secrets, sending pushes and emails) and one HTTP endpoint the database scheduler can call. It is built by one person and must stay small enough to read end to end.
 
-**Next.js** is a React framework where one project contains both the pages and the server code. In its *App Router*, a file at `app/log/page.tsx` becomes the `/log` page, and a function marked `'use server'` can be called from a form but runs on the server.
+**Next.js** is a React framework where one project contains both the pages and the server code. In its *App Router*, a file at `app/(app)/log/page.tsx` becomes the `/log` page (folders in parentheses don't count), and a function marked `'use server'` can be called from a form but runs on the server.
 
 ## Options considered
 

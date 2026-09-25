@@ -12,17 +12,30 @@
  *      get sent, so two overlapping runs can never send the same one.
  *   3. SEND: push each claimed row to its owner's devices. Too-late rows (>2 h)
  *      are skipped, not sent. Failures are written on the row, not retried.
- *   4. PARTNER EMAIL: once a week (added in M4).
+ *   4. PARTNER EMAIL: on review day from 21:00 local, once per week per user.
+ *      Same trick as step 2: insert the week's partner_emails row first, and
+ *      only the tick whose insert succeeded sends.
  *
  * This is the only code that uses the service-role key (spec rule 8): it acts
  * for every user, with no one logged in. The key never leaves the server.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import { sendEmail } from "@/lib/email";
 import { requireEnv } from "@/lib/env";
-import { sendPush } from "@/lib/push";
-import { buildDailyNotifications, morningBody, partitionStale, planIdFromKey, skipReason, type NewNotification } from "@/lib/schedule";
+import { PARTNER_EMAIL_TIME, composePartnerEmail } from "@/lib/partner-email";
+import { ensurePushConfigured, sendPush } from "@/lib/push";
+import {
+  buildDailyNotifications,
+  itemRefFromKey,
+  morningBody,
+  partitionStale,
+  planIdFromKey,
+  skipReason,
+  timerSourceFromKey,
+  type NewNotification,
+} from "@/lib/schedule";
 import { createServiceClient } from "@/lib/supabase/service";
-import { dayBounds, localDate } from "@/lib/time";
+import { dayBounds, localDate, localDayOfWeek, localTime, reviewWeekOf } from "@/lib/time";
 
 export const runtime = "nodejs"; // web-push needs Node's crypto (not the Edge runtime)
 export const maxDuration = 60; // seconds; a normal tick takes well under one
@@ -47,18 +60,23 @@ function isAuthorized(header: string | null, secret: string): boolean {
 export async function POST(request: Request): Promise<Response> {
   const startedMs = Date.now();
 
-  let secret: string;
+  // First: is this really pg_cron? A stranger gets 401 and learns nothing else,
+  // not even whether the rest of the scheduler is configured.
+  const secret = process.env.TICK_SECRET;
+  if (!secret || !isAuthorized(request.headers.get("authorization"), secret)) {
+    if (!secret) console.error("[tick] TICK_SECRET is not set; every call is refused.");
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+  // Then: is everything else the scheduler needs in place?
   try {
-    secret = requireEnv(
-      ["TICK_SECRET", "SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"],
-      "The scheduler",
-    ).TICK_SECRET;
+    requireEnv(["SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"], "The scheduler");
+    // Present isn't enough: a swapped or mangled VAPID key only fails when used.
+    // Check it now, before anything is claimed, so a bad key can't turn claimed
+    // reminders into lost ones. They simply wait until the key is fixed.
+    ensurePushConfigured();
   } catch (err) {
     console.error(String(err)); // names the missing variables in the server log
     return Response.json({ error: "scheduler not configured" }, { status: 500 });
-  }
-  if (!isAuthorized(request.headers.get("authorization"), secret)) {
-    return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const db = createServiceClient();
@@ -70,7 +88,7 @@ export async function POST(request: Request): Promise<Response> {
     // Step 1: MATERIALISE today's recurring reminders, for every user.
     // -------------------------------------------------------------------------
     const [{ data: allSettings, error: sErr }, { data: items, error: iErr }] = await Promise.all([
-      db.from("settings").select("user_id, timezone, morning_time, evening_time, review_dow, review_time"),
+      db.from("settings").select("user_id, timezone, morning_time, evening_time, review_dow, review_time, partner_email, display_name"),
       // Only items that can produce a reminder: live bets (gate day) and parked items (review day).
       db.from("items").select("id, user_id, track, status, title, cycle_ends_on, review_on").in("status", ["live", "parked"]),
     ]);
@@ -117,20 +135,43 @@ export async function POST(request: Request): Promise<Response> {
     if (fresh.length > 0) {
       const userIds = [...new Set(fresh.map((r) => r.user_id))];
       const planIds = fresh.map((r) => planIdFromKey(r.dedupe_key)).filter((id): id is string => id !== null);
+      // A 10-minute timer belongs to a stuck session or to a plan ("Start 10 minutes").
+      const timerIds = fresh.map((r) => timerSourceFromKey(r.dedupe_key)).filter((id): id is string => id !== null);
+      const planLikeIds = [...new Set([...planIds, ...timerIds])];
+      const itemsById = new Map((items ?? []).map((i) => [i.id, i]));
 
-      const [{ data: subs }, { data: plans }] = await Promise.all([
+      const [subsRes, plansRes, stuckRes] = await Promise.all([
         db.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth").in("user_id", userIds),
-        planIds.length > 0 ? db.from("plans").select("id, done_at").in("id", planIds) : Promise.resolve({ data: [] }),
+        planLikeIds.length > 0 ? db.from("plans").select("id, done_at").in("id", planLikeIds) : Promise.resolve({ data: [], error: null }),
+        timerIds.length > 0 ? db.from("stuck_events").select("id, finished").in("id", timerIds) : Promise.resolve({ data: [], error: null }),
       ]);
-      const planDone = new Map((plans ?? []).map((p) => [p.id, p.done_at !== null]));
+      const lookupError = subsRes.error ?? plansRes.error ?? stuckRes.error;
+      if (lookupError) {
+        // These rows are already claimed. Record the real cause instead of
+        // guessing ("no devices", or sending a reminder for a finished plan).
+        summary.failed += fresh.length;
+        await db.from("notifications").update({ error: `db: ${lookupError.message}`.slice(0, 500) }).in("id", fresh.map((r) => r.id));
+        throw lookupError;
+      }
+      const subs = subsRes.data ?? [];
+      const planDone = new Map((plansRes.data ?? []).map((p) => [p.id, p.done_at !== null]));
+      const stuckClosed = new Map((stuckRes.data ?? []).map((e) => [e.id, e.finished !== null]));
       const goneSubscriptions: string[] = [];
 
       await Promise.all(
         fresh.map(async (row) => {
           const settings = settingsByUser.get(row.user_id);
+          const timerSource = timerSourceFromKey(row.dedupe_key) ?? "";
 
-          // Has something changed since this row was created? (Plan done, review day moved.)
-          const skip = skipReason(row, { settings, planDone: planDone.get(planIdFromKey(row.dedupe_key) ?? "") });
+          // Has something changed since this row was created? A plan marked done,
+          // a timer stopped, a gate already decided, a parked item already handled,
+          // the review day moved.
+          const skip = skipReason(row, {
+            settings,
+            planDone: planDone.get(planIdFromKey(row.dedupe_key) ?? ""),
+            timerClosed: stuckClosed.get(timerSource) ?? planDone.get(timerSource) ?? false,
+            item: itemsById.get(itemRefFromKey(row.dedupe_key)?.itemId ?? "") ?? null,
+          });
           if (skip) {
             await db.from("notifications").update({ error: skip }).eq("id", row.id);
             return;
@@ -141,7 +182,7 @@ export async function POST(request: Request): Promise<Response> {
           let body = row.body;
           if (row.kind === "morning" && settings) {
             const { start, end } = dayBounds(localDate(new Date(row.fire_at), settings.timezone), settings.timezone);
-            const { data: first } = await db
+            const { data: first, error: mErr } = await db
               .from("plans")
               .select("id, user_id, trigger_at, trigger_place, action")
               .eq("user_id", row.user_id)
@@ -151,11 +192,22 @@ export async function POST(request: Request): Promise<Response> {
               .order("trigger_at")
               .limit(1)
               .maybeSingle();
+            if (mErr) {
+              // Don't guess "No plan for today": missing one message beats a wrong one.
+              summary.failed++;
+              await db.from("notifications").update({ error: `db: ${mErr.message}`.slice(0, 500) }).eq("id", row.id);
+              return;
+            }
+            // The first plan fires this same minute? Its own push says the same sentence.
+            if (first && Math.abs(new Date(first.trigger_at).getTime() - new Date(row.fire_at).getTime()) < 60_000) {
+              await db.from("notifications").update({ error: "skipped: the first plan's own reminder fires now" }).eq("id", row.id);
+              return;
+            }
             body = morningBody(first, settings.timezone);
             if (body !== row.body) await db.from("notifications").update({ body }).eq("id", row.id);
           }
 
-          const targets = (subs ?? []).filter((s) => s.user_id === row.user_id);
+          const targets = subs.filter((s) => s.user_id === row.user_id);
           if (targets.length === 0) {
             summary.failed++;
             await db.from("notifications").update({ error: "no devices" }).eq("id", row.id);
@@ -163,7 +215,15 @@ export async function POST(request: Request): Promise<Response> {
           }
 
           // tag = dedupe key: on browsers that honour it, a repeat replaces instead of stacking.
-          const outcomes = await sendPush(targets, { title: row.title, body, url: row.url, tag: row.dedupe_key });
+          let outcomes;
+          try {
+            outcomes = await sendPush(targets, { title: row.title, body, url: row.url, tag: row.dedupe_key });
+          } catch (err) {
+            // Never leave a claimed row looking "sent" without saying why.
+            summary.failed++;
+            await db.from("notifications").update({ error: String(err instanceof Error ? err.message : err).slice(0, 500) }).eq("id", row.id);
+            return;
+          }
           for (const o of outcomes) if (!o.ok && o.gone) goneSubscriptions.push(o.subscriptionId);
 
           if (outcomes.some((o) => o.ok)) {
@@ -185,8 +245,44 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     // -------------------------------------------------------------------------
-    // Step 4: PARTNER EMAIL (M4).
+    // Step 4: PARTNER EMAIL. On review day at 21:00 local or later, whether or
+    // not the review was done (spec §1.7), once per week.
     // -------------------------------------------------------------------------
+    for (const s of allSettings ?? []) {
+      if (!s.partner_email) continue;
+      if (localDayOfWeek(now, s.timezone) !== s.review_dow) continue;
+      if (localTime(now, s.timezone) < PARTNER_EMAIL_TIME) continue;
+      const weekStart = reviewWeekOf(localDate(now, s.timezone));
+
+      try {
+        // Claim this week: the primary key (user_id, week_start) lets exactly one
+        // insert succeed. Every later tick this evening finds the row and moves on.
+        const { data: claimed, error: claimErr } = await db
+          .from("partner_emails")
+          .upsert({ user_id: s.user_id, week_start: weekStart }, { onConflict: "user_id,week_start", ignoreDuplicates: true })
+          .select("user_id");
+        if (claimErr) throw claimErr;
+        if (!claimed || claimed.length === 0) continue; // already sent (or being sent) this week
+
+        const email = await composePartnerEmail(db, s, weekStart);
+        // The idempotency key is a second guard: Resend sends each key only once per 24 h.
+        const result = await sendEmail(s.partner_email, email.subject, email.text, `partner-email/${s.user_id}/${weekStart}`);
+        if (result.ok) {
+          console.log(JSON.stringify({ partner_email: "sent", week: weekStart }));
+        } else if (result.retryable) {
+          // A temporary problem: release the claim so the next tick tries again
+          // (until midnight, when it stops being review day).
+          await db.from("partner_emails").delete().eq("user_id", s.user_id).eq("week_start", weekStart);
+          console.error(JSON.stringify({ partner_email: "retry", week: weekStart, error: result.message }));
+        } else {
+          // It would fail again as is (bad address, unverified sender): record why, don't retry.
+          await db.from("partner_emails").update({ error: result.message.slice(0, 500) }).eq("user_id", s.user_id).eq("week_start", weekStart);
+          console.error(JSON.stringify({ partner_email: "failed", week: weekStart, error: result.message }));
+        }
+      } catch (err) {
+        console.error(`[tick] partner email failed for user ${s.user_id}:`, err);
+      }
+    }
   } catch (err) {
     // A database error mid-tick. Anything claimed but not sent stays marked
     // sent (at most once, ADR 0008); the next tick carries on as normal.

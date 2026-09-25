@@ -14,11 +14,11 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { dbFailure } from "@/lib/db-errors";
-import { changePlan, insertPlan } from "@/lib/plans";
+import { changePlan, checkPlanInput, insertPlan, type PlanInput } from "@/lib/plans";
 import { refreshAll } from "@/lib/refresh";
 import { TRACK_LABELS, TRACKS, type Track } from "@/lib/rules";
 import { firstIssue, formToObject, localDateField, localTimeField, optionalText, requiredText } from "@/lib/schemas";
-import { addDays, mondayOf, type LocalDate } from "@/lib/time";
+import { addDays, reviewWeekOf, type LocalDate } from "@/lib/time";
 import { findViewer, type Viewer } from "@/lib/viewer";
 import type { Json } from "@/lib/supabase/database.types";
 import { fail, type FormState } from "./result";
@@ -28,9 +28,13 @@ export type Woop = Partial<Record<Track, WoopEntry>>;
 
 const REVIEW_STEPS = 6;
 
-/** The week being reviewed: this week's Monday, or a recent Monday given in the form. */
+/**
+ * The week being reviewed: the week this review is about (see reviewWeekOf:
+ * a Sunday review covers the week ending today; a Monday review looks back),
+ * or the one before it, for a review done late.
+ */
 function weekOf(viewer: Viewer, raw: string | undefined): LocalDate | null {
-  const thisWeek = mondayOf(viewer.today);
+  const thisWeek = reviewWeekOf(viewer.today);
   if (!raw) return thisWeek;
   // Only this week or last week (for a review done a day late).
   return raw === thisWeek || raw === addDays(thisWeek, -7) ? raw : null;
@@ -58,7 +62,15 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
 
   // Load (or start) this week's review row.
   const { data: existing } = await viewer.supabase.from("reviews").select("id, woop").eq("week_start", week).maybeSingle();
-  let update: { last_priority_note?: string; evidence?: string | null; woop?: Json; decisions?: string | null; completed_at?: string } = {};
+  type ReviewUpdate = { last_priority_note?: string; evidence?: string | null; woop?: Json; decisions?: string | null; completed_at?: string };
+
+  /** Write fields to this week's row, creating it on the first step saved. */
+  const persist = async (update: ReviewUpdate) =>
+    existing
+      ? viewer.supabase.from("reviews").update(update).eq("id", existing.id)
+      : viewer.supabase.from("reviews").upsert({ user_id: viewer.userId, week_start: week, ...update }, { onConflict: "user_id,week_start" });
+
+  let update: ReviewUpdate = {};
 
   if (step === 1) {
     const note = requiredText("Write something, even \"nothing\". Any answer is fine.", 2000).safeParse(fields.last_priority_note);
@@ -70,6 +82,11 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
     update = { evidence: evidence.data ?? null };
   } else if (step === 4) {
     const woop: Woop = { ...((existing?.woop as Woop | null) ?? {}) };
+
+    // Pass 1: check every track first, writing nothing. If Build's plan is too
+    // vague, Cash's plan must not have been saved already: resubmitting would
+    // then create it a second time (with a second reminder).
+    const checked: { track: Track; w: z.infer<typeof woopTrackSchema>; planInput: PlanInput }[] = [];
     for (const track of TRACKS) {
       if (fields[`${track}_present`] !== "1") continue; // no live item in this track: nothing to plan
       const parsed = woopTrackSchema.safeParse({
@@ -83,24 +100,32 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
       });
       if (!parsed.success) return fail(`${TRACK_LABELS[track]}: ${firstIssue(parsed.error)}`);
       const w = parsed.data;
-      const planInput = {
+      const planInput: PlanInput = {
         date: w.plan_date,
         time: w.plan_time,
         action: w.plan_action,
         trigger_place: w.plan_place ?? null,
         item_id: fields[`${track}_item_id`] || null,
       };
-      // Going back and re-saving this step edits the plan instead of adding a second one.
+      const plan = checkPlanInput(viewer, planInput);
+      if (!plan.ok) return fail(`${TRACK_LABELS[track]} plan: ${plan.message}`);
+      checked.push({ track, w, planInput });
+    }
+
+    // Pass 2: write. Re-saving this step edits a track's plan instead of adding
+    // a second one. If a write fails halfway, save what was created so far, so a
+    // retry finds those plan ids and edits them rather than duplicating them.
+    for (const { track, w, planInput } of checked) {
       let planId = woop[track]?.plan_id ?? null;
-      if (planId) {
-        const changed = await changePlan(viewer, planId, planInput);
-        if (!changed.ok) return fail(`${TRACK_LABELS[track]} plan: ${changed.message}`);
-      } else {
-        const created = await insertPlan(viewer, planInput);
-        if (!created.ok) return fail(`${TRACK_LABELS[track]} plan: ${created.message}`);
-        planId = created.data.id;
+      const result = planId ? await changePlan(viewer, planId, planInput) : await insertPlan(viewer, planInput);
+      if (!result.ok) {
+        await persist({ woop: woop as Json });
+        return fail(`${TRACK_LABELS[track]} plan: ${result.message}`);
       }
+      if (!planId && "id" in result.data) planId = result.data.id;
       woop[track] = { wish: w.wish, outcome: w.outcome, obstacle: w.obstacle, plan_id: planId };
+      // Record each new plan id straight away (see above).
+      await persist({ woop: woop as Json });
     }
     update = { woop: woop as Json };
   } else if (step === 5) {
@@ -111,13 +136,8 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
     update = { completed_at: viewer.now.toISOString() };
   }
 
-  if (existing) {
-    const { error } = await viewer.supabase.from("reviews").update(update).eq("id", existing.id);
-    if (error) return dbFailure("saveReviewStep", error);
-  } else {
-    const { error } = await viewer.supabase.from("reviews").insert({ user_id: viewer.userId, week_start: week, ...update });
-    if (error) return dbFailure("saveReviewStep", error);
-  }
+  const { error } = await persist(update);
+  if (error) return dbFailure("saveReviewStep", error);
 
   refreshAll();
   // redirect() works by throwing, so it stays outside any try/catch.

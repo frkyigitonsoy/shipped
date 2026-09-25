@@ -158,16 +158,19 @@ export type Database = {
       }
       partner_emails: {
         Row: {
+          error: string | null
           sent_at: string
           user_id: string
           week_start: string
         }
         Insert: {
+          error?: string | null
           sent_at?: string
           user_id: string
           week_start: string
         }
         Update: {
+          error?: string | null
           sent_at?: string
           user_id?: string
           week_start?: string

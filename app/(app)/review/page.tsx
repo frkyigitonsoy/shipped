@@ -8,7 +8,7 @@ import Link from "next/link";
 import type { Woop } from "@/lib/actions/review";
 import { TRACK_LABELS, TRACKS, isPastGate, liveItemIn } from "@/lib/rules";
 import { planSentence } from "@/lib/schedule";
-import { addDays, formatLocalDate, localDate, localTime, mondayOf } from "@/lib/time";
+import { addDays, formatLocalDate, localDate, localTime, reviewWeekOf } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 import { Field, Input, Textarea, buttonStyles } from "@/components/ui";
 import { LiveItemActions, ParkedItemActions } from "../tracks/ItemControls";
@@ -22,7 +22,9 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
   const { supabase, settings, tz, today } = await getViewer();
   const params = await searchParams;
 
-  const thisWeek = mondayOf(today);
+  // Which week this review is about: a Sunday review covers the week ending
+  // today; a review early in the week looks back (lib/time.ts, reviewWeekOf).
+  const thisWeek = reviewWeekOf(today);
   const lastWeek = addDays(thisWeek, -7);
   const week = params.week === lastWeek ? lastWeek : thisWeek;
   const requested = Number(params.step);
@@ -46,9 +48,9 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
         Week of {formatLocalDate(week, "d MMM")} · Step {step} of {STEPS.length}
       </p>
       <h1 className="font-serif text-[30px] leading-tight">{STEPS[step - 1]}</h1>
-      {step === 1 && week === thisWeek && !previousReview?.completed_at && today <= addDays(thisWeek, 1) ? (
-        <Link href={`/review?week=${lastWeek}&step=1`} className="mt-2 inline-block text-sm text-ink-2 underline underline-offset-4">
-          Review last week instead
+      {step === 1 && week === thisWeek && !previousReview?.completed_at && today <= addDays(thisWeek, 8) ? (
+        <Link href={`/review?week=${lastWeek}&step=1`} className="mt-1 inline-flex min-h-11 items-center text-sm text-ink-2 underline underline-offset-4">
+          Review the week before instead
         </Link>
       ) : null}
     </header>
@@ -219,7 +221,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
                 <span className="text-sm text-ink-3">{TRACK_LABELS[i.track]} · live</span>
                 <span className="block font-medium">{i.title}</span>
               </p>
-              <LiveItemActions item={{ id: i.id, title: i.title }} today={today} pastGate={isPastGate(i, today)} />
+              <LiveItemActions item={{ id: i.id, title: i.title }} today={today} pastGate={isPastGate(i, today)} gateReturn={href(5)} />
             </div>
           ))}
           {dueParked.length > 0 ? <h3 className="pt-2 text-sm font-medium text-accent">Parked and up for review</h3> : null}
@@ -237,6 +239,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
                   today={today}
                   due
                   reason={i.park_reason}
+                  gateReturn={href(5)}
                 />
               </div>
             );

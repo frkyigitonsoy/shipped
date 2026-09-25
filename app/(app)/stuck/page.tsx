@@ -1,13 +1,15 @@
 /**
  * /stuck: the freeze protocol (spec §9.4).
  *
- * If you left mid-timer (or came back by tapping the "10 minutes done"
- * notification), we pick the session back up: the latest unfinished stuck
- * event from the last few hours, and its latest timer.
+ * Normally it starts fresh at "What's going on?". It picks an earlier session
+ * back up only when that makes sense:
+ *   - its timer is still counting down (you left mid-timer), or
+ *   - you arrived by tapping that session's "10 minutes done" push
+ *     (/stuck?resume=<id>), which should offer "Log it" / "Another 10".
  */
 import type { Metadata } from "next";
 import Link from "next/link";
-import { TIMER_MINUTES } from "@/lib/schedule";
+import { TIMER_MINUTES, TIMER_RESUME_MS } from "@/lib/schedule";
 import { getViewer } from "@/lib/viewer";
 import { StuckFlow } from "./StuckFlow";
 
@@ -16,8 +18,9 @@ export const metadata: Metadata = { title: "I'm stuck" };
 /** Sessions older than this are over; opening /stuck starts a fresh one. */
 const RESUME_WINDOW_MS = 3 * 60 * 60 * 1000;
 
-export default async function StuckPage() {
+export default async function StuckPage({ searchParams }: PageProps<"/stuck">) {
   const { supabase, settings, now } = await getViewer();
+  const { resume } = await searchParams;
 
   const { data: event } = await supabase
     .from("stuck_events")
@@ -38,8 +41,11 @@ export default async function StuckPage() {
       .order("fire_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (timer) {
-      const startedAt = new Date(new Date(timer.fire_at).getTime() - TIMER_MINUTES * 60_000).toISOString();
+    const endsAt = timer ? new Date(timer.fire_at).getTime() : 0;
+    const running = endsAt > now.getTime();
+    const cameFromItsPush = resume === event.id && endsAt > now.getTime() - TIMER_RESUME_MS;
+    if (timer && (running || cameFromItsPush)) {
+      const startedAt = new Date(endsAt - TIMER_MINUTES * 60_000).toISOString();
       active = { id: event.id, startedAt, tinyStep: event.tiny_step };
     }
   }

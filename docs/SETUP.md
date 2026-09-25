@@ -2,7 +2,7 @@
 
 This guide is written for someone who has never deployed a web app. Follow it top to bottom. Every step says **where to click** and **how to know it worked**. Supabase and Vercel rename menu items now and then; if a label doesn't match exactly, look for the closest one.
 
-> **Status for Yiğit's install (25 Sep 2026):** steps 0, 1, 2.1–2.3 and 2.5 were done during the build. Start at **2.4**, then continue with step 3. The checklist in the build conversation lists the same steps.
+> **Status for Yiğit's install (25 Sep 2026):** steps 0, 1 and 2.1–2.3 (both migrations and the self-test) were done during the build. Start at **2.4**, then continue in order. The checklist in the build conversation lists the same steps.
 
 **You will need:** a Mac with a terminal, an email address, about 45 minutes, and your iPhone (iOS 16.4 or newer).
 
@@ -55,10 +55,12 @@ Go to **Project Settings → Data API** (or **API**):
 Go to **Project Settings → API Keys**:
 - Copy the **Publishable key** (`sb_publishable_…`) → `NEXT_PUBLIC_SUPABASE_ANON_KEY=`
 
-### 2.3 Run the migration (creates all tables and turns on pg_cron and pg_net)
+### 2.3 Run the migrations (creates all tables and turns on pg_cron and pg_net)
 1. Open **SQL Editor → New query**.
 2. Open `supabase/migrations/0001_init.sql` from this repo, copy **all** of it, paste, press **Run**.
-3. ✅ **Check:** **Table Editor** lists nine tables (`items`, `log_entries`, `notifications`, …), each with a shield or "RLS enabled" badge.
+3. New query again: do the same with `supabase/migrations/0002_partner_email_error.sql`. Migrations always run **in number order**, each exactly once.
+4. ✅ **Check:** **Table Editor** lists nine tables (`items`, `log_entries`, `notifications`, …), each with a shield or "RLS enabled" badge.
+5. ✅ **Check the rules:** run `supabase/tests/selftest.sql` the same way. The result is a red "error" whose message lists 22 checks, all `rejected …` or matching their `(expect …)`. The error is on purpose: it undoes the test (RUNBOOK → "Check the rules in SQL").
 
 *(The migration itself enables the `pg_cron`, `pg_net`, `vault` and `moddatetime` extensions, so there's nothing to switch on by hand. If it errors with "permission denied to create extension", enable `pg_cron` and `pg_net` under **Database → Extensions** and run the file again.)*
 

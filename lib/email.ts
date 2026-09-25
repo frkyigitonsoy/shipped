@@ -74,11 +74,21 @@ export function buildPartnerEmail(input: PartnerEmailInput): { subject: string; 
   }
 
   lines.push("");
-  lines.push("Sent automatically by Shipped every Sunday evening.");
+  lines.push("Sent automatically by Shipped at the end of each week.");
   return { subject, text: lines.join("\n") };
 }
 
-export type SendResult = { ok: true; id: string } | { ok: false; message: string };
+export type SendResult =
+  | { ok: true; id: string }
+  /** retryable: a temporary problem (network, rate limit, Resend down); false = it will fail again as is. */
+  | { ok: false; message: string; retryable: boolean };
+
+/** Resend's test sender only delivers to your own address; say so plainly. */
+function explain(message: string): string {
+  return /testing emails|own email address|verify a domain/i.test(message)
+    ? "Resend's test sender (onboarding@resend.dev) only delivers to your own Resend address. To email your partner, verify a domain in Resend (docs/SETUP.md, step 3)."
+    : message;
+}
 
 /**
  * Send one plain-text email through Resend. Never throws: failures come back as a message.
@@ -88,8 +98,13 @@ export type SendResult = { ok: true; id: string } | { ok: false; message: string
  * second guard next to the partner_emails table (ADR 0008).
  */
 export async function sendEmail(to: string, subject: string, text: string, idempotencyKey?: string): Promise<SendResult> {
+  let env;
   try {
-    const env = requireEnv(["RESEND_API_KEY", "EMAIL_FROM"], "Email");
+    env = requireEnv(["RESEND_API_KEY", "EMAIL_FROM"], "Email");
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err), retryable: false };
+  }
+  try {
     // Created per call, not at module load: the constructor throws without a key,
     // and this module is loaded during `next build` when no key may exist.
     const resend = new Resend(env.RESEND_API_KEY);
@@ -97,9 +112,14 @@ export async function sendEmail(to: string, subject: string, text: string, idemp
       { from: env.EMAIL_FROM, to: [to], subject, text },
       idempotencyKey ? { idempotencyKey } : undefined,
     );
-    if (error || !data) return { ok: false, message: error?.message ?? "Resend returned no id." };
+    if (error || !data) {
+      const status = error?.statusCode ?? null;
+      // 4xx (except 429 "slow down") = the request itself is wrong; retrying won't help.
+      const retryable = status === null || status === 429 || status >= 500;
+      return { ok: false, message: explain(error?.message ?? "Resend returned no id."), retryable };
+    }
     return { ok: true, id: data.id };
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, message: err instanceof Error ? err.message : String(err), retryable: true };
   }
 }

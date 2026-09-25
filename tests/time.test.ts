@@ -16,6 +16,7 @@ import {
   localDayOfWeek,
   localTime,
   mondayOf,
+  reviewWeekOf,
   zonedToUtc,
 } from "../lib/time";
 
@@ -111,6 +112,13 @@ describe("calendar arithmetic on dates without zones", () => {
     expect(mondayOf("2026-09-21")).toBe("2026-09-21");
     expect(mondayOf("2026-09-26")).toBe("2026-09-21"); // Saturday
     expect(mondayOf("2026-09-27")).toBe("2026-09-21"); // Sunday belongs to the week that started Monday
+  });
+
+  it("reviewWeekOf: a review looks at the week mostly behind you", () => {
+    expect(reviewWeekOf("2026-09-27")).toBe("2026-09-21"); // Sunday -> the week ending today
+    expect(reviewWeekOf("2026-09-24")).toBe("2026-09-21"); // Thursday -> this week
+    expect(reviewWeekOf("2026-09-28")).toBe("2026-09-21"); // Monday -> last week, not the new one
+    expect(reviewWeekOf("2026-09-30")).toBe("2026-09-21"); // Wednesday -> still last week
   });
 
   it("daysBetween counts calendar days", () => {

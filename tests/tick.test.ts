@@ -10,11 +10,14 @@ import {
   dedupeKey,
   morningBody,
   partitionStale,
+  dateFromKey,
+  itemRefFromKey,
   planIdFromKey,
   planNotification,
   planSentence,
   skipReason,
   timerNotification,
+  timerSourceFromKey,
   type NewNotification,
   type ScheduleItem,
   type UserSchedule,
@@ -181,24 +184,55 @@ describe("plan and timer notifications", () => {
 
 describe("last-second checks before sending", () => {
   const tz = { timezone: "Europe/Istanbul", review_dow: 0 };
+  const row = (kind: string, fire_at: string, dedupe_key: string) => ({ kind, fire_at, dedupe_key });
 
   it("a plan marked done before its time isn't sent", () => {
-    expect(skipReason({ kind: "plan", fire_at: "2026-09-26T05:00:00Z" }, { planDone: true })).toBe("skipped: plan already done");
-    expect(skipReason({ kind: "plan", fire_at: "2026-09-26T05:00:00Z" }, { planDone: false })).toBeNull();
+    const r = row("plan", "2026-09-26T05:00:00Z", "plan:p1");
+    expect(skipReason(r, { planDone: true })).toBe("skipped: plan already done");
+    expect(skipReason(r, { planDone: false })).toBeNull();
   });
 
   it("a review reminder is skipped if the review day was changed after it was created", () => {
-    const sunday18 = "2026-09-27T15:00:00Z"; // Sunday 18:00 in Istanbul
-    expect(skipReason({ kind: "review", fire_at: sunday18 }, { settings: tz })).toBeNull();
-    expect(skipReason({ kind: "review", fire_at: sunday18 }, { settings: { ...tz, review_dow: 6 } })).toBe("skipped: review day changed");
+    const r = row("review", "2026-09-27T15:00:00Z", "review:2026-09-27"); // Sunday 18:00 in Istanbul
+    expect(skipReason(r, { settings: tz })).toBeNull();
+    expect(skipReason(r, { settings: { ...tz, review_dow: 6 } })).toBe("skipped: review day changed");
   });
 
-  it("other kinds are always sent", () => {
-    expect(skipReason({ kind: "morning", fire_at: "2026-09-26T06:00:00Z" }, { settings: tz, planDone: true })).toBeNull();
+  it("a 10-minute timer is skipped once its session was stopped (or its plan finished)", () => {
+    const r = row("stuck_timer", "2026-09-26T10:10:00Z", "stuck_timer:s1:2026-09-26T10:00:00.000Z");
+    expect(skipReason(r, { timerClosed: true })).toBe("skipped: timer stopped");
+    expect(skipReason(r, { timerClosed: false })).toBeNull();
   });
 
-  it("reads the plan id out of a plan's dedupe key", () => {
+  it("a gate reminder is skipped once the gate was decided (continue moved the date, kill retired it)", () => {
+    const r = row("gate_due", "2026-10-05T06:00:00Z", "gate_due:bet:2026-10-05");
+    const bet = { track: "build" as const, status: "live" as const, cycle_ends_on: "2026-10-05", review_on: null };
+    expect(skipReason(r, { item: bet })).toBeNull();
+    expect(skipReason(r, { item: { ...bet, cycle_ends_on: "2026-11-16" } })).toBe("skipped: gate already decided");
+    expect(skipReason(r, { item: null })).toBe("skipped: gate already decided");
+  });
+
+  it("a parked-item reminder is skipped once the item was handled that morning", () => {
+    const r = row("park_review", "2026-10-05T06:00:00Z", "park_review:idea:2026-10-05");
+    const idea = { track: "signal" as const, status: "parked" as const, cycle_ends_on: null, review_on: "2026-10-05" };
+    expect(skipReason(r, { item: idea })).toBeNull();
+    expect(skipReason(r, { item: { ...idea, review_on: "2026-11-05" } })).toBe("skipped: parked item already handled");
+    expect(skipReason(r, { item: { ...idea, status: "live" } })).toBe("skipped: parked item already handled");
+  });
+
+  it("morning and evening prompts are always sent", () => {
+    expect(skipReason(row("morning", "2026-09-26T06:00:00Z", "morning:2026-09-26"), { settings: tz, planDone: true })).toBeNull();
+  });
+
+  it("reads ids and dates back out of dedupe keys", () => {
     expect(planIdFromKey(dedupeKey.plan("abc"))).toBe("abc");
     expect(planIdFromKey("morning:2026-09-26")).toBeNull();
+    // The timer key's timestamp has colons of its own; the source id is still segment 1.
+    expect(timerSourceFromKey(dedupeKey.timer("11111111-2222-3333-4444-555555555555", "2026-09-26T10:00:00.000Z"))).toBe(
+      "11111111-2222-3333-4444-555555555555",
+    );
+    expect(itemRefFromKey(dedupeKey.gateDue("bet", "2026-10-05"))).toEqual({ itemId: "bet", date: "2026-10-05" });
+    expect(dateFromKey("morning:2026-09-26")).toBe("2026-09-26");
+    expect(dateFromKey(dedupeKey.parkReview("idea", "2026-10-05"))).toBe("2026-10-05");
   });
 });

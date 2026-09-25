@@ -7,14 +7,14 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Field, Textarea, cx } from "@/components/ui";
 
-export function GateForm({ itemId }: { itemId: string }) {
+export function GateForm({ itemId, returnTo = "/tracks" }: { itemId: string; returnTo?: string }) {
   const router = useRouter();
   const [decision, setDecision] = useState<"continue" | "kill" | null>(null);
 
   return (
     <ActionForm
       action={decideGate}
-      onSuccess={() => router.push("/tracks")}
+      onSuccess={() => router.push(returnTo)}
       actions={
         decision ? (
           <SubmitButton pendingLabel="Saving…" className="w-full">

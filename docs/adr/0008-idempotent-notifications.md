@@ -36,11 +36,16 @@ There are two separate "twice" problems:
 
 Option C, in `supabase/migrations/0001_init.sql` (`unique (user_id, dedupe_key)` and `claim_due_notifications()`) and `app/api/tick/route.ts`. Dedupe-key formats are defined once, in `lib/schedule.ts` (`dedupeKey`).
 
-The weekly partner email uses the same idea: `partner_emails` has primary key `(user_id, week_start)`. The tick *inserts that row first* and sends only if the insert succeeded. If Resend definitely rejects the email, the row is removed so the next tick can try again.
+The weekly partner email uses the same idea: `partner_emails` has primary key `(user_id, week_start)`. The tick *inserts that row first* and sends only if the insert succeeded. Resend also gets an idempotency key (`partner-email/<user>/<week>`), so even two racing sends become one email. What happens after a failure depends on its kind (`sendEmail` reports `retryable`):
+- **temporary** (network, 5xx, 429 rate limit): the row is deleted so a later tick retries. That only happens on review day, so retries stop at midnight;
+- **permanent** (4xx: bad address, unverified sender): the row is kept with `error` filled in (migration 0002). It's not retried, and Settings shows why.
 
-Two more guards:
+More guards:
 
 - **Stale skip:** a claimed row whose `fire_at` is more than 2 hours old is marked `error = 'stale, skipped'` instead of being sent (after downtime, a burst of old reminders is worse than none).
+- **Still relevant?** Just before sending, `skipReason` (`lib/schedule.ts`) checks whether the world changed since the row was created: the plan was marked done, the 10-minute timer was stopped, the gate was already decided, the parked item was already handled, or the review day moved. Users can't cancel or delete notification rows themselves (the database only lets them *move* unsent ones), so this check is the scheduler's job.
+- **Check before claiming:** the VAPID keys are validated *before* `claim_due_notifications` runs. A malformed key makes the tick refuse to start rather than claim reminders it can't send.
+- **Honest failures:** if a lookup the send step depends on fails (subscriptions, plans), the claimed rows get that database error written on them, not a misleading "no devices".
 - **No endless retries:** a failed send writes `error` on the row and stops.
 
 ## Consequences

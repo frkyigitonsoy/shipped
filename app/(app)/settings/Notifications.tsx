@@ -11,6 +11,7 @@
  */
 import { useEffect, useState, useTransition } from "react";
 import { removePushSubscription, savePushSubscription, sendTestNotification } from "@/lib/actions/push";
+import { callAction } from "@/components/callAction";
 import { Button, FormError } from "@/components/ui";
 
 type State = "loading" | "unsupported" | "install" | "denied" | "off" | "on";
@@ -22,6 +23,13 @@ function urlBase64ToUint8Array(base64: string) {
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
   return bytes; // (no return type annotation: TS 5.9 needs Uint8Array<ArrayBuffer> inferred here)
+}
+
+/** Does an existing subscription use this public key? (Compare the raw bytes.) */
+function sameKey(existing: ArrayBuffer | null, wanted: Uint8Array): boolean {
+  if (!existing) return false;
+  const a = new Uint8Array(existing);
+  return a.length === wanted.length && a.every((byte, i) => byte === wanted[i]);
 }
 
 function isStandalone(): boolean {
@@ -50,9 +58,20 @@ export function Notifications({ vapidPublicKey }: { vapidPublicKey: string | nul
       return;
     }
     if (Notification.permission === "denied") return setState("denied");
+    // "On" only once the server confirms it has this device's subscription.
+    // The browser can hold a subscription the server never stored (a save that
+    // failed, a logout in between); re-saving is harmless (same endpoint = same row).
     navigator.serviceWorker.ready
       .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setState(sub && Notification.permission === "granted" ? "on" : "off"))
+      .then(async (sub) => {
+        if (!sub || Notification.permission !== "granted") return setState("off");
+        const saved = await callAction(() => savePushSubscription(sub.toJSON()));
+        if (saved.ok) setState("on");
+        else {
+          setState("off");
+          setError(saved.message);
+        }
+      })
       .catch(() => setState("off"));
   }, []);
 
@@ -68,10 +87,16 @@ export function Notifications({ vapidPublicKey }: { vapidPublicKey: string | nul
         return;
       }
       const reg = await navigator.serviceWorker.ready;
-      const sub =
-        (await reg.pushManager.getSubscription()) ??
-        (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) }));
-      const result = await savePushSubscription(sub.toJSON());
+      const key = urlBase64ToUint8Array(vapidPublicKey);
+      let sub = await reg.pushManager.getSubscription();
+      // A subscription made with an old key (after the keys were rotated) can
+      // never receive our pushes: replace it.
+      if (sub && !sameKey(sub.options.applicationServerKey, key)) {
+        await sub.unsubscribe();
+        sub = null;
+      }
+      sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      const result = await callAction(() => savePushSubscription(sub.toJSON()));
       if (!result.ok) return setError(result.message);
       setState("on");
       setMessage("Notifications are on for this device.");
@@ -82,21 +107,26 @@ export function Notifications({ vapidPublicKey }: { vapidPublicKey: string | nul
 
   async function disable() {
     setError(null);
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if (sub) {
-      await removePushSubscription(sub.endpoint);
-      await sub.unsubscribe();
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        const removed = await callAction(() => removePushSubscription(sub.endpoint));
+        if (!removed.ok) return setError(removed.message);
+        await sub.unsubscribe();
+      }
+      setState("off");
+      setMessage("Notifications are off for this device.");
+    } catch {
+      setError("Couldn't turn notifications off. Check your connection and try again.");
     }
-    setState("off");
-    setMessage("Notifications are off for this device.");
   }
 
   function test() {
     setError(null);
     setMessage(null);
     startTransition(async () => {
-      const result = await sendTestNotification();
+      const result = await callAction(() => sendTestNotification());
       if (result.ok) setMessage(`Sent to ${result.data.delivered} of ${result.data.devices} device(s). It should arrive in a few seconds.`);
       else setError(result.message);
     });
@@ -135,6 +165,10 @@ export function Notifications({ vapidPublicKey }: { vapidPublicKey: string | nul
               Turn off here
             </Button>
           </div>
+          {/* If pushes stop arriving (e.g. after the keys were changed), this re-subscribes. */}
+          <Button variant="quiet" onClick={enable} className="justify-start px-0 text-sm">
+            Reconnect this device
+          </Button>
         </div>
       ) : null}
 
