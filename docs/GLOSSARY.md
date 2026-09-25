@@ -226,6 +226,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Security definer / security invoker.** Whether a Postgres function runs with the privileges of whoever *defined* it (definer, powerful, use sparingly) or whoever *calls* it (invoker, the safe default).
 
+**Send Email hook.** A Supabase Auth setting that, instead of sending an email itself, calls an endpoint you own with the email's details (address, code, link) so your code sends it. Considered and not used in ADR 0004.
+
 **Server action.** An `async` function in a `'use server'` file that the browser can call (usually by submitting a form) but which runs on the server. It's a public endpoint, so it checks the user and validates input every time. ADR 0010.
 
 **Server Component.** A React component that runs only on the server (the default in the App Router). It can read the database directly and sends finished HTML to the browser. It can't have click handlers.
@@ -246,7 +248,7 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Silent push.** A push that arrives but shows no notification (or whose handler fails). WebKit, the engine behind Safari and every iOS browser, deletes a site's push subscriptions after 3 of them, so `public/sw.js` always shows something.
 
-**SMTP.** The standard protocol servers use to send email. Supabase can send its login emails through Resend's SMTP server instead of its own rate-limited sender (RUNBOOK → Login emails).
+**SMTP.** The standard protocol servers use to send email. "Custom SMTP" means telling Supabase to send its login emails through your own mail server instead of its built-in, rate-limited one. New free-plan Supabase projects can only edit their email templates with custom SMTP on, so Shipped's login emails go through Resend's SMTP server (SETUP 2.6, ADR 0004).
 
 **SSRF (server-side request forgery).** Tricking a server into making requests to addresses the attacker chooses. Our database only accepts push endpoints on real push services for this reason.
 

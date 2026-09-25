@@ -1,6 +1,6 @@
 # ADR 0004: Magic link + one-time code, not passwords or OAuth
 
-**Status:** Accepted · **Date:** 2026-09-25
+**Status:** Accepted · **Date:** 2026-09-25 · **Updated:** 2026-09-25 (login emails go through Resend's SMTP; see Consequences)
 
 ## Context
 
@@ -29,7 +29,7 @@ Three more terms:
 
 **D. Magic link + the same email carrying a 6-digit code (chosen).**
 - Plus: on a laptop, click the link; in the Home Screen app, type the code. One email, one Supabase call (`signInWithOtp`), two ways to finish. No password exists to leak.
-- Minus: you must edit two email templates in the Supabase dashboard once, Magic Link and Confirm signup, so each includes the code (`{{ .Token }}`) and a link that works in any browser (`token_hash`). Supabase uses Confirm signup for the very first login (that's when `signInWithOtp` creates the account) and Magic Link after that. Covered in `docs/SETUP.md` §2.6.
+- Minus: you must edit two email templates in the Supabase dashboard once (which Supabase only allows with custom SMTP, see Consequences), Magic Link and Confirm signup, so each includes the code (`{{ .Token }}`) and a link that works in any browser (`token_hash`). Supabase uses Confirm signup for the very first login (that's when `signInWithOtp` creates the account) and Magic Link after that. Covered in `docs/SETUP.md` §2.6.
 
 ## Decision
 
@@ -42,7 +42,13 @@ Three more terms:
 
 ## Consequences
 
-- Supabase's built-in email sender only delivers to members of your Supabase organisation and is rate-limited (a few emails per hour). Fine for one owner. If it becomes a problem, point Supabase at Resend's SMTP (RUNBOOK).
+- **Login emails go through Resend's SMTP server (update, found during setup).** Since 3 June 2026, free-plan Supabase projects created after that date can't edit email templates unless "custom SMTP" or a Send Email hook is set up. The default template has a link but no code, so without the edit the Home Screen app can't log in at all. Options:
+  1. *Resend's SMTP (chosen).* Resend is already in the stack for the partner email (spec §4), so it's one more API key and a form in the dashboard, with no code.
+  2. *A Send Email hook.* Supabase hands every auth email (with the code) to an endpoint of ours, and our code sends it through Resend's API. It works, but it's a new public endpoint to secure and test, for the same result.
+  3. *Upgrade Supabase to Pro* (about $25/month). Unlocks templates but costs money for a one-person app.
+  4. *Passwords instead of a code* (option A). Brings back the reset flow this ADR avoided.
+
+  What it costs: logging in now depends on Resend as well as Supabase. With the test sender `onboarding@resend.dev`, login emails only reach the Resend account's own address until a domain is verified in Resend (and Resend doesn't document the test sender over SMTP at all; if it's refused, a verified domain is required). Supabase caps custom-SMTP sending at 30 emails an hour by default (Authentication → Rate Limits), with 60 seconds between codes for the same address. What it removes: the built-in sender's "members of your Supabase organisation only" rule and its few-per-hour limit. Setup is `docs/SETUP.md` §2.6; troubleshooting is RUNBOOK → "Login emails".
 - Losing access to the email address means losing access to the app. Acceptable for a personal tool.
 
 ## What would make us revisit this

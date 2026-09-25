@@ -2,7 +2,7 @@
 
 This guide is written for someone who has never deployed a web app. Follow it top to bottom. Every step says **where to click** and **how to know it worked**. Supabase and Vercel rename menu items now and then; if a label doesn't match exactly, look for the closest one.
 
-> **Status for Yiğit's install (25 Sep 2026):** steps 0, 1, 2.1–2.3 (both migrations and the self-test) and 4 were done during the build. The production domain is **https://shipped-gamma.vercel.app** (Vercel project `studio-79cd/shipped`). Still to do: 2.4, 2.5, 2.6, 3, then 5–8. After adding keys to `.env.local`, re-run step 4.4 (`npm run vercel-env -- https://shipped-gamma.vercel.app`) and 4.5 (redeploy).
+> **Status for Yiğit's install (25 Sep 2026):** done: 0–2.5, 3.1 (a Resend key is in `.env.local`), 4 (keys copied to Vercel and redeployed), 5 (logged in on the computer with the default link), 6, 7 (the scheduler answers 200 every minute). The production domain is **https://shipped-gamma.vercel.app** (Vercel project `studio-79cd/shipped`). Still to do: 2.6 (custom SMTP, then the templates), then 8. After changing keys in `.env.local`, re-run step 4.4 (`npm run vercel-env -- https://shipped-gamma.vercel.app`) and 4.5 (redeploy).
 
 **You will need:** a Mac with a terminal, an email address, about 45 minutes, and your iPhone (iOS 16.4 or newer).
 
@@ -44,7 +44,7 @@ npm install
 ## 2. Supabase: database and login
 
 ### 2.1 Create the project
-1. Go to <https://supabase.com/dashboard> and sign in (use the **same email you'll log in to Shipped with**: see "Email limits" at the end of 2.6).
+1. Go to <https://supabase.com/dashboard> and sign in (any email works; 2.6 explains which address your Shipped login must use).
 2. **New project.** Name: `shipped`. Region: **Central EU (Frankfurt)**, which is close to Istanbul and to the Vercel region we use. Generate a database password and save it in your password manager (you won't need it day to day).
 3. Wait until the project says it's ready (about 2 minutes).
 
@@ -76,10 +76,30 @@ This key bypasses all security rules. It only ever goes into `.env.local` and Ve
 
 Why: after you tap a login link, Supabase only sends you to addresses on this list.
 
-### 2.6 Put a code in the login emails
-iPhone Home Screen apps can't receive a tapped login link (iOS opens links in Safari, which has separate cookies). The fix is a code you type (ADR 0004).
+### 2.6 Send login emails through Resend, with a code in them
+iPhone Home Screen apps can't receive a tapped login link (iOS opens links in Safari, which has separate cookies). The fix is a code you type (ADR 0004). The code has to be added to Supabase's email templates. **Free-plan projects created since June 2026 can only edit templates once Supabase sends email through your own mail server** ("custom SMTP"); until then the Templates page says "Set up custom SMTP to edit templates". Shipped uses Resend's mail server, which it needs anyway for the partner email.
 
-**Authentication → Emails (or Email Templates)**. Edit **both** of these templates:
+**a. Resend account and a key for Supabase**
+1. Sign up at <https://resend.com> **with the email you'll log in to Shipped with** (Google sign-in is fine). Why: until you verify a domain (step 3), Resend's test sender `onboarding@resend.dev` only delivers to your Resend account's own address.
+2. **API Keys → Create API key.** Name: `supabase-smtp`. Permission: **Sending access** (if Supabase later reports an SMTP login error, make a **Full access** key instead). Copy it (`re_…`). This one goes into Supabase in b., not into `.env.local`. Step 3 makes a second key for the app, so either can be replaced without breaking the other.
+
+**b. Custom SMTP in Supabase**
+**Authentication → Emails → SMTP Settings** tab (or press **Set up SMTP** on the Templates warning) → turn on **Enable custom SMTP** and fill in:
+
+| Field | Value |
+|---|---|
+| Sender email address | `onboarding@resend.dev` (later: an address on your verified domain, step 3) |
+| Sender name | `Shipped` |
+| Host | `smtp.resend.com` |
+| Port number | `465` |
+| Minimum interval per user | leave the default |
+| Username | `resend` |
+| Password | the `supabase-smtp` key from a. |
+
+Press **Save**. Supabase now allows 30 emails an hour (**Authentication → Rate Limits**), plenty for one person.
+
+**c. The templates**
+**Authentication → Emails → Templates** (the message about custom SMTP is gone now). Edit **both**:
 
 - **Magic Link**: used for every login after the first.
 - **Confirm signup**: used the very first time an email logs in.
@@ -97,15 +117,20 @@ For each: set **Subject** to `Your Shipped login code` and replace the body with
 
 Press **Save** on each.
 
-> **Email limits.** Supabase's built-in email sender only delivers to **members of your Supabase organisation** (the email you signed up to Supabase with), and only a few per hour. That's fine for one owner. If the login page says the built-in email "only sends to members of your Supabase organisation", log in with your Supabase account's email instead. If you hit the rate limit, wait an hour or set up custom SMTP with Resend (RUNBOOK → "Login emails").
+✅ **Check** (at step 5): the email comes from "Shipped" and shows a 6-digit code. If nothing arrives, **Resend → Emails** lists every send and why it failed (RUNBOOK → "Login emails").
+
+*Test sender caveat:* Resend's docs don't say whether `onboarding@resend.dev` works over SMTP (its Supabase guide assumes a verified domain). If the send shows as failed with a 403 about testing emails, the fix is a sender on a verified domain (step 3).
+
+> **Email limits.** With custom SMTP, Supabase's own restrictions (built-in sender only delivering to members of your Supabase organisation, a few emails an hour) no longer apply. The one that remains is Resend's test sender: login emails only reach your Resend account's address. Verifying a domain (step 3) lifts it; then change **Sender email** here too.
 
 ## 3. Resend: the weekly partner email
 
-1. Sign up at <https://resend.com> (Google sign-in is fine).
-2. **API Keys → Create API key.** Permission: **Sending access**. Copy it (`re_…`) → `.env.local` → `RESEND_API_KEY=`.
-3. **Sender address:**
+You made the Resend account in 2.6.
+
+1. **API Keys → Create API key.** Name: `shipped-app`. Permission: **Sending access**. Copy it (`re_…`) → `.env.local` → `RESEND_API_KEY=`.
+2. **Sender address:**
    - *Testing:* keep `EMAIL_FROM=Shipped <onboarding@resend.dev>`. **Limitation:** this test sender only delivers to *your own* Resend account email, so your partner won't receive anything yet.
-   - *For real:* **Domains → Add Domain**, enter a domain you own (e.g. `yourname.com`), and add the DNS records it shows at your domain registrar. When Resend shows **Verified**, set `EMAIL_FROM=Shipped <shipped@yourname.com>`.
+   - *For real:* **Domains → Add Domain**, enter a domain you own (e.g. `yourname.com`), and add the DNS records it shows at your domain registrar. When Resend shows **Verified**, set `EMAIL_FROM=Shipped <shipped@yourname.com>`, and change **Sender email** in Supabase's SMTP Settings (2.6 b.) to the same domain.
 
 ## 4. Deploy to Vercel
 

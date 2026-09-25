@@ -97,7 +97,9 @@ Between steps 2 and 3, ticks get `401`s for a minute. That's harmless.
 
 **VAPID keys** (push): `npx web-push generate-vapid-keys` → update both keys in `.env.local` → `npm run vercel-env -- …` → redeploy → **on every device, open Shipped from the Home Screen → Settings → tap *Reconnect this device*** (or *Enable notifications*, if that's the button shown). Until then, old subscriptions are tied to the old key and fail (usually with 403); only ones the push service reports gone (404/410) are removed automatically.
 
-**Resend API key:** Resend → API Keys → create new → `.env.local` → `npm run vercel-env -- …` → redeploy → delete the old key in Resend.
+**Resend API keys** (there are two):
+- `shipped-app` (partner email): Resend → API Keys → create new → `.env.local` → `npm run vercel-env -- …` → redeploy → delete the old key in Resend.
+- `supabase-smtp` (login emails): Resend → API Keys → create new → paste it as the **Password** in Supabase → Authentication → Emails → SMTP Settings → **Save** → delete the old key in Resend. No redeploy needed.
 
 ## Unpause Supabase (free tier, after 7 idle days)
 
@@ -109,11 +111,16 @@ Why it happened: nothing called the database for 7 days, usually because the tic
 
 ## Login emails
 
-- **The login page says Supabase's built-in email "only sends to members of your Supabase organisation"**: that's Supabase's `email_address_not_authorized`. Log in with the email your Supabase account uses, or set up custom SMTP below.
-- **"Too many emails in a short time…"** (Supabase's 429 rate limit): the built-in sender allows only a few emails per hour. Wait, or set up custom SMTP.
-- **Custom SMTP with Resend:** Supabase → Authentication → Emails → **SMTP Settings** → enable. Host `smtp.resend.com`, port `465`, username `resend`, password = a Resend API key, sender = an address on your verified Resend domain.
+Login emails go Supabase → Resend (custom SMTP, SETUP 2.6) → your inbox.
+
+- **Nothing arrives.** Open **Resend → Emails**: every send is listed with its status.
+  - *A send that failed with a 403 about testing emails:* the sender is still `onboarding@resend.dev`, which only delivers to your Resend account's address. Either you asked for a code for a different email (use your Resend account's address), or Resend refuses the test sender over SMTP altogether. Both are fixed by verifying a domain (SETUP step 3) and using it as the sender in Supabase's SMTP Settings.
+  - *No send listed at all:* Supabase never reached Resend. Check **Supabase → Authentication → Emails → SMTP Settings** (host `smtp.resend.com`, port `465`, username `resend`, and the `supabase-smtp` key hasn't been deleted in Resend). **Supabase → Logs → Auth** shows the SMTP error. An authentication error there with the right key means the key's permission is too narrow: make a Full access key.
+- **The login page says Supabase's built-in email "only sends to members of your Supabase organisation"**: that's Supabase's `email_address_not_authorized`, which means custom SMTP is switched off. Turn it back on (SETUP 2.6 b.).
+- **"Too many emails in a short time…"** (Supabase's 429): with custom SMTP the limit is 30 emails an hour, and one per address every 60 seconds. Wait a minute; your last code still works. The numbers are under **Authentication → Rate Limits**.
+- **Editing a template says "Set up custom SMTP to edit templates".** Free-plan projects created since June 2026 can only edit templates with custom SMTP on. Do SETUP 2.6 b. first.
 - **The link opens Safari and doesn't log in the Home Screen app.** Expected (ADR 0004). Type the code in the app instead.
-- **"That login link didn't work here".** The link has expired or was already used (typing the code from the same email also uses up its link). If the SETUP 2.6 template edit was skipped, Supabase's default link also fails in a different browser from the one that asked. Either way, use the code: enter your email to get a fresh one.
+- **"That login link didn't work here".** The link has expired or was already used (typing the code from the same email also uses up its link). If the SETUP 2.6 template edit was skipped, Supabase's default link also fails in a different browser from the one that asked. Either way, use the code: enter your email to get a fresh one. If it happens every time, check that click tracking is off in Resend (Domains → your domain → Configuration): tracking rewrites links, which breaks one-time login links.
 
 ## Check the rules in SQL (the database layer of spec §2)
 
