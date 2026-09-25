@@ -1,8 +1,8 @@
-// Generates the app icons in public/icons/ with nothing but Node's standard library.
+// Generates the app icons (four in public/icons/, plus the app/icon.png favicon) with nothing but Node's standard library.
 //
 // Why a script instead of an image editor or a dependency: the icon is simple
 // geometry (a tick on a dark square), the PNGs are reproducible from code, and
-// we avoid adding an image library just for four files. Run: npm run icons
+// we avoid adding an image library just for five small files. Run: npm run icons
 //
 // How it works: for every pixel we ask "is this point inside the tick shape?"
 // several times at sub-pixel offsets (supersampling), which gives smooth edges.

@@ -30,7 +30,7 @@ Build a PWA: `app/manifest.ts` + `public/sw.js` + Web Push (ADR 0011). `/setting
 
 - Every reminder is server-driven, which is why the scheduler exists (ADR 0007) and why sending "exactly once" matters (ADR 0008).
 - We depend on Apple's Web Push behaviour. If a push arrives and the service worker doesn't show a notification, iOS can revoke the subscription, so `sw.js` always shows one.
-- No Apple account, no store, and a deploy is `vercel deploy`.
+- No Apple account, no store, and a deploy is one command: `npx vercel@latest deploy --prod` (ADR 0013).
 
 ## What would make us revisit this
 

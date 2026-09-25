@@ -37,13 +37,13 @@ Option A.
   - `notificationclick` focuses the open app and navigates, or opens it at the notification's URL. It does no network calls first, because iOS treats the tap as a user gesture for only ~2 seconds.
   - The notification `tag` is set to the dedupe key. Browsers that honour tags replace a repeat instead of stacking it, but **iOS ignores tags**, so "at most once" is the database's job (ADR 0008), not the phone's.
 - `/settings` has **Enable notifications**. It calls `Notification.requestPermission()` directly inside the tap handler (iOS requires a user gesture), subscribes with the VAPID public key, and saves the subscription through a server action. **Send test notification** sends one immediately.
-- When a push fails with 404 or 410 ("this subscription no longer exists"), the subscription row is deleted. Any other failure is written to the notification's `error` column, with no retry loop (ADR 0008).
+- When a push fails with 404 or 410 ("this subscription no longer exists"), that subscription row is deleted. If at least one of the user's devices accepted the push, the notification counts as sent. Only when every device fails is the first failure's message written to the notification's `error` column, with no retry loop (ADR 0008).
 
 ## Consequences
 
 - Keys: `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (public, needed by the browser to subscribe), `VAPID_PRIVATE_KEY` (secret, server only), `VAPID_SUBJECT`. **Changing the key pair invalidates every existing subscription**: after rotating, press "Enable notifications" again on each device (RUNBOOK).
 - A subscription belongs to one device/browser. Safari and the Home Screen app on the same phone are separate, so enable notifications *from the Home Screen app*.
-- Payloads are small JSON (`{title, body, url}`), well under the ~4 KB limit.
+- Payloads are small JSON (`{title, body, url, tag}`, where `tag` is the dedupe key), well under the ~4 KB limit.
 
 ## What would make us revisit this
 

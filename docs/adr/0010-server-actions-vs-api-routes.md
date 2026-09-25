@@ -28,7 +28,7 @@ The browser needs to *change* things: save a log entry, park an item, create a p
 - **Reads**: Server Components query Supabase directly while rendering (no endpoint at all).
 - **Writes from the UI**: server actions in `lib/actions/{items,plans,log,stuck,review,settings,push}.ts`. Every action:
   1. checks the logged-in user (`getUserId`; returns an error if none),
-  2. validates input with the zod schema from `lib/schemas.ts` (the same schema the form uses),
+  2. validates its input on the server with a zod schema (from `lib/schemas.ts`, whatever the browser sent; the forms themselves only use HTML checks like `required`). Two tiny actions take one plain argument instead: `removePushSubscription(endpoint)` and `sendPartnerEmailTest("me" | "partner")`,
   3. applies the business rule from `lib/rules.ts`,
   4. writes through the user's Supabase client (RLS applies),
   5. returns `{ ok: true, data } | { ok: false, message }`. It never throws to the UI, so nothing crashes to a blank screen (spec §12).

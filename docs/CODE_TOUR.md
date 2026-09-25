@@ -57,9 +57,9 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 8: The gate
 **Look at:** `proxy.ts`.
-**Start at:** `proxy.ts:26` (`proxy`)
+**Start at:** `proxy.ts:27` (`proxy`)
 **What it does:** runs before every request, refreshes the login cookie, and redirects logged-out visitors to `/login?next=…`.
-**Why this way:** one place to guard every page. Pages check again anyway (defense in depth), and RLS is the final guard.
+**Why this way:** one place to guard every page. Pages check again anyway (defense in depth), and the database is the final guard: a logged-out request runs as `anon`, which has no table grants, so it's refused with "permission denied" (`42501`). For logged-in users, RLS then limits them to their own rows.
 **Question:** why must `/manifest.webmanifest` and `/sw.js` be reachable without logging in?
 
 ### Stop 9: Logging in
@@ -71,7 +71,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 10: The logged-in shell
 **Look at:** `app/(app)/layout.tsx`, `components/Nav.tsx`, `app/(app)/page.tsx`.
-**Start at:** `app/(app)/layout.tsx:15` (`AppLayout`)
+**Start at:** `app/(app)/layout.tsx:16` (`AppLayout`)
 **What it does:** every logged-in page shares this layout (bottom tab bar, safe-area padding). Today reads your settings row through RLS.
 **Why this way:** the `(app)` *route group* shares a layout without adding to the URL.
 **Question:** Today's query has no `where user_id = …`. Why does it still return only your row?
@@ -86,7 +86,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 ### Stop 12: The three-layer rule, the middle layer
 **Look at:** `lib/actions/items.ts`, especially `makeRoom()` and `makeItemLive()`. Then ADR 0006.
 **Start at:** `lib/actions/items.ts:111` (`makeRoom`), `lib/actions/items.ts:186` (`makeItemLive`)
-**What it does:** before a new item goes live, the current live item in that track is parked, retired or finished, *in that order*, and every step is checked against `lib/rules.ts` first.
+**What it does:** before a new item goes live, the item currently live in that track is demoted first (parked, retired or marked done, whichever you chose in the dialog), and only then is the new item made live. The demotion is checked against `lib/rules.ts` (`checkDemotion`) before anything is written.
 **Why this way:** demote first, then promote, so there's never a moment with two live items. And if a race slips through anyway, the database's index answers `23505`, which `dbFailure` turns into a sentence.
 **Question:** the current item is demoted and then the promotion fails (network drop). What state is the track in, and why is that acceptable?
 
@@ -107,7 +107,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 ### Stop 15: The database self-test
 **Look at:** `supabase/tests/selftest.sql`, then RUNBOOK → "Check the rules in SQL".
 **Start at:** `supabase/tests/selftest.sql:138` (`raise`)
-**What it does:** proves 22 database-level rules against the real database, acting as two users, a logged-out visitor and the scheduler, then undoes itself.
+**What it does:** runs 22 numbered checks against the real database (the rules they cover are listed in RUNBOOK → "Check the rules in SQL"), acting as two users, a logged-out visitor and the scheduler, then undoes itself.
 **Why this way:** unit tests (`tests/`) never touch the database (ADR 0012), so this is how the SQL half of the rules is checked. The trick: an error raised at the end of a `do $$` block rolls back everything the block did.
 **Question:** check 10 tries to insert a row with someone else's `user_id`. Which part of the migration refuses it, and with which error code?
 
@@ -150,7 +150,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 **Look at:** `app/(app)/review/page.tsx` + `lib/actions/review.ts`, then `app/(app)/tracks/[id]/gate/` + `decideGate` in `lib/actions/items.ts`.
 **Start at:** `lib/actions/review.ts:53` (`saveReviewStep`), `lib/actions/items.ts:244` (`decideGate`)
 **What it does:** six steps, one per screen, saved as you go (one row per week). Step 4 (WOOP) creates real plans with reminders. The gate review ends a 6-week bet: continue (a new cycle) or kill (retire with a lesson).
-**Why this way:** the URL carries the step (`?step=3`), so Back/Next are plain links and the browser's back button works. Re-saving step 4 edits its plans instead of adding more.
+**Why this way:** the URL carries the week and step (`/review?week=…&step=3`), so every step has its own address and the browser's back button works. Back is a plain link (unsaved typing is kept as a draft); Next submits the step, and `saveReviewStep` saves it and redirects to the next step. Re-saving step 4 edits its plans instead of adding more.
 **Question:** step 5 puts the item buttons *outside* the step's `<form>`. Why?
 
 ### Stop 22: The partner email
@@ -161,8 +161,8 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 **Question:** Resend returns a 403 because you're still on the test sender. What happens at 21:01, and where do you see it?
 
 ### Stop 23: The tests, all together
-**Look at:** `tests/` (rules, time, tick, email, boundaries) and `supabase/tests/selftest.sql`. Then ADR 0012.
+**Look at:** `tests/` (rules, time, tick, email, safe-next, boundaries) and `supabase/tests/selftest.sql`. Then ADR 0012.
 **Start at:** `tests/rules.test.ts:40` (`rule`)
-**What it does:** proves the rules, the time-zone maths, the scheduler's decisions, the email's content, where secrets may appear, and (in SQL) the database's own guarantees.
+**What it does:** proves the rules, the time-zone maths, the scheduler's decisions, the email's content, that the login redirect only goes to our own pages, where secrets may appear, and (in SQL) the database's own guarantees.
 **Why this way:** pure functions get fast unit tests. The database gets a self-test that undoes itself. The iPhone gets a manual checklist, because push on iOS can't be automated.
 **Question:** which of spec §11's six required tests lives in which file?

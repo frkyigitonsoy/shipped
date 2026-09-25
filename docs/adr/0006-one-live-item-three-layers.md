@@ -34,10 +34,10 @@ A rule can be enforced in three places:
 
 ## Decision
 
-All three, with one shared source of truth for the wording and logic:
+All three, with one shared source of truth for the logic (`lib/rules.ts`). The wording lives in two places: `lib/rules.ts` for the friendly check, `lib/db-errors.ts` for when the database refuses a write.
 
 - **Database:** `create unique index one_live_item_per_track on items (user_id, track) where status = 'live';`, a *partial unique index*: uniqueness is checked only among live rows.
-- **Server:** `lib/actions/items.ts` calls `checkCanGoLive()` from `lib/rules.ts` first. If the database still says `23505` (unique violation, e.g. a race between two tabs), the action turns it into the same friendly message.
+- **Server:** `lib/actions/items.ts` calls `checkCanGoLive()` from `lib/rules.ts` first, which names the item already live ("Cash already has a live item: "…". Park it, retire it or mark it done first."). If the database still says `23505` (unique violation, e.g. a race between two tabs), `dbFailure()` in `lib/db-errors.ts` recognises the constraint `one_live_item_per_track` and returns its own shorter sentence: "That track already has a live item. Park, retire or finish it first."
 - **UI:** `/tracks` calls the same `liveItemIn()` to decide whether "Make live" opens the forced-choice dialog.
 
 To swap which item is live, the action demotes the current item first and then promotes the new one. There's never a moment with two live items, so the index never fires in normal use.

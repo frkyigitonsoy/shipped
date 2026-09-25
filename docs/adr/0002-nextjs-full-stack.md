@@ -16,7 +16,7 @@ The app needs pages (Today, Tracks, Log…), code that runs only on a server (ch
 
 **B. Next.js full-stack (chosen).**
 - Plus: one repository, one deploy, one language (TypeScript) end to end. Server Components read the database directly while rendering, and server actions handle form submissions with no hand-written API. Vercel (made by the Next.js team) hosts it with no configuration. It's also the stack of the owner's next project, Assay.
-- Minus: the line between "runs in the browser" and "runs on the server" lives *inside* one codebase, marked by `'use client'` and `'use server'`, and it's easy to blur when learning. Next.js changes quickly (version 16 renamed `middleware.ts` to `proxy.ts` and made `cookies()` async), so older tutorials mislead.
+- Minus: the line between "runs in the browser" and "runs on the server" lives *inside* one codebase, marked by `'use client'` and `'use server'`, and it's easy to blur when learning. Next.js changes quickly (version 15 made `cookies()` and `params` async; version 16 removed the old synchronous fallback and renamed `middleware.ts` to `proxy.ts`), so older tutorials mislead.
 
 **C. A lighter framework** (Remix / React Router 7, SvelteKit, Astro).
 - Plus: some are simpler, with fewer conventions.

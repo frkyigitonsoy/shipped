@@ -5,7 +5,8 @@
  *
  * proxy.ts already redirects logged-out visitors, but we check again here.
  * Defense in depth: if the proxy matcher is ever misconfigured, the pages
- * still refuse to render without a user (and RLS would return no rows anyway).
+ * still refuse to render without a user (and the database would refuse the
+ * query anyway: a logged-out request runs as `anon`, which has no table grants).
  */
 import { redirect } from "next/navigation";
 import { Nav } from "@/components/Nav";

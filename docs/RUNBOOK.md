@@ -40,14 +40,14 @@ select status_code, timed_out, error_msg, left(content, 200) as body, created
 | `timed_out = true` | the app took more than 30 s | Vercel logs; usually a cold start, and it retries next minute |
 | redirect to vercel.com / `401` with HTML | Deployment Protection on the production domain | Vercel → Settings → Deployment Protection → Standard |
 
-**5. What did the scheduler try to send?** In the app: **Settings → Recent notifications** shows the last 10 with `sent at` and any error. Or in SQL:
+**5. What did the scheduler try to send?** In the app: **Settings → What the scheduler is doing → Last 10** lists the 10 most recent notifications that were due, each with the time it was sent (or "waiting for the next tick") and any error. Or in SQL:
 ```sql
 select kind, dedupe_key, fire_at, sent_at, error from notifications order by fire_at desc limit 20;
 ```
 - `error = 'stale, skipped'`: it was more than 2 hours late (after downtime), so it was skipped on purpose.
 - `error` starts with `skipped:`: it was no longer relevant when its minute came (plan already done, timer stopped, gate already decided, parked item already handled, review day changed, or today's first plan fired at the same minute as the morning prompt). Working as intended.
 - `error` starts with `db:`: a database lookup failed during that tick. Check Supabase's status and logs; the next tick carries on normally.
-- `error` mentions `403`: the VAPID keys changed since the phone subscribed. Press *Enable notifications* again on the phone.
+- `error` mentions `403`: the VAPID keys changed since the phone subscribed. On the phone, open Shipped from the Home Screen → Settings and tap *Reconnect this device* (it replaces the subscription made with the old key).
 - `error = 'no devices'`: no push subscription exists (see 6).
 
 **6. Does the phone have a subscription?**
@@ -56,7 +56,7 @@ select id, left(endpoint, 40) as endpoint, created_at from push_subscriptions;
 ```
 Empty → on the iPhone, open **Shipped from the Home Screen** → Settings → **Enable notifications**. Also check **iOS Settings → Notifications → Shipped** is allowed and Focus mode isn't hiding it.
 
-**7. Send one by hand.** Settings → **Send test notification**. If that arrives but scheduled ones don't, the problem is in steps 2–5.
+**7. Send one by hand.** Settings → Notifications on this device → **Send test** (on a device that isn't subscribed, the button reads *Send test notification to my other devices*; either sends to every subscribed device). If that arrives but scheduled ones don't, the problem is in steps 2–5.
 
 ## Run the scheduler by hand
 
@@ -65,7 +65,7 @@ Safe to run any number of times: that's the point of ADR 0008. From the project 
 curl -s -X POST "https://<your-production-domain>/api/tick" \
   -H "Authorization: Bearer $(grep '^TICK_SECRET=' .env.local | cut -d= -f2)"
 ```
-You get `{"materialised":N,"sent":N,"failed":N,"ms":N}`. Run it twice: the second run should say `"sent":0` unless something new became due in between.
+You get `{"materialised":N,"sent":N,"failed":N}` (the same three numbers plus `ms`, the run's duration, appear as one JSON line in Vercel's logs). Run it twice: the second run should say `"sent":0` unless something new became due in between.
 
 ## Check cron is healthy (weekly habit)
 
@@ -95,7 +95,7 @@ Between steps 2 and 3, ticks get `401`s for a minute. That's harmless.
 
 **Supabase secret key:** Supabase → Project Settings → API Keys → **Create secret key** → put it in `.env.local` → `npm run vercel-env -- …` → redeploy → only then **delete the old key** in Supabase.
 
-**VAPID keys** (push): `npx web-push generate-vapid-keys` → update both keys in `.env.local` → `npm run vercel-env -- …` → redeploy → **every device must press Enable notifications again** (old subscriptions are tied to the old public key and will fail with 403/410; failed ones are cleaned up automatically).
+**VAPID keys** (push): `npx web-push generate-vapid-keys` → update both keys in `.env.local` → `npm run vercel-env -- …` → redeploy → **on every device, open Shipped from the Home Screen → Settings → tap *Reconnect this device*** (or *Enable notifications*, if that's the button shown). Until then, old subscriptions are tied to the old key and fail (usually with 403); only ones the push service reports gone (404/410) are removed automatically.
 
 **Resend API key:** Resend → API Keys → create new → `.env.local` → `npm run vercel-env -- …` → redeploy → delete the old key in Resend.
 
@@ -109,11 +109,11 @@ Why it happened: nothing called the database for 7 days, usually because the tic
 
 ## Login emails
 
-- **"Email address not authorized"**: Supabase's built-in sender only mails members of your Supabase organisation. Use that email, or set up custom SMTP below.
-- **Rate limited (429)**: the built-in sender allows only a few emails per hour. Wait, or set up custom SMTP.
+- **The login page says Supabase's built-in email "only sends to members of your Supabase organisation"**: that's Supabase's `email_address_not_authorized`. Log in with the email your Supabase account uses, or set up custom SMTP below.
+- **"Too many emails in a short time…"** (Supabase's 429 rate limit): the built-in sender allows only a few emails per hour. Wait, or set up custom SMTP.
 - **Custom SMTP with Resend:** Supabase → Authentication → Emails → **SMTP Settings** → enable. Host `smtp.resend.com`, port `465`, username `resend`, password = a Resend API key, sender = an address on your verified Resend domain.
 - **The link opens Safari and doesn't log in the Home Screen app.** Expected (ADR 0004). Type the code in the app instead.
-- **"That login link didn't work here".** The link was opened in a different browser from the one that asked for it. Use the code.
+- **"That login link didn't work here".** The link has expired or was already used (typing the code from the same email also uses up its link). If the SETUP 2.6 template edit was skipped, Supabase's default link also fails in a different browser from the one that asked. Either way, use the code: enter your email to get a fresh one.
 
 ## Check the rules in SQL (the database layer of spec §2)
 
@@ -140,8 +140,24 @@ What it covers:
 
 Run it after any new migration. (It also briefly claims any *real* due notifications, and the rollback un-claims them, so avoid running it at 09:00 sharp.)
 
+## Strange files named "… 2.ts" (iCloud)
+
+**Symptom:** files like `routes.d 2.ts` or `server/app 2` appear, TypeScript complains about "duplicate identifier", or `npm install` is slow.
+
+**Cause:** the project sits in a folder that iCloud Drive syncs (your Desktop is synced: *System Settings → Apple Account → iCloud → Drive → Desktop & Documents Folders*). When a tool rewrites files quickly (`next build`, `npm install`), iCloud sometimes keeps both versions and renames one "… 2". The build output (`.next/`) and `node_modules/` also get uploaded to iCloud for no benefit.
+
+**Quick fix:** delete the generated folder, which is always safe because it's rebuilt: `rm -rf .next`.
+
+**Real fix (recommended):** move the project out of iCloud, e.g. to a `~/Developer` folder:
+```bash
+mkdir -p ~/Developer
+mv "$HOME/Desktop/App Studio./shipped" ~/Developer/shipped
+cd ~/Developer/shipped && rm -rf .next node_modules && npm install
+```
+Git history, `.env.local` and the Vercel link (`.vercel/`) move with the folder. Nothing on Supabase or Vercel needs to change.
+
 ## Deploy and roll back
 
 - Deploy: `npm run check && npx vercel@latest deploy --prod`
 - Roll back to the previous version: Vercel → Project → **Deployments** → the last good one → **⋯ → Promote to Production** (or `npx vercel@latest rollback`).
-- A database change is never rolled back by a Vercel rollback. Schema changes go in new migration files (`supabase/migrations/0002_…sql`), written so the previous app version still works with them.
+- A database change is never rolled back by a Vercel rollback. Schema changes go in a new migration file with the next unused number (today `supabase/migrations/0003_…sql`), written so the previous app version still works with them.

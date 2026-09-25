@@ -30,7 +30,7 @@ npm run dev                  # http://localhost:3000
 | `npm run check` | both of the above; run before every commit |
 | `npm run check:docs` | the docs still match the code: every `file:line` in the tour, every ADR, the glossary order |
 | `npm run build` | production build (what Vercel runs) |
-| `npm run icons` | regenerate the app icons in `public/icons/` |
+| `npm run icons` | regenerate the app icons in `public/icons/` and the `app/icon.png` favicon |
 | `npm run cron-sql -- <url>` | generate the scheduler SQL with your real secret (SETUP step 7) |
 | `npm run vercel-env -- <url>` | copy `.env.local` into Vercel without printing values (SETUP step 4) |
 

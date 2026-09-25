@@ -12,7 +12,7 @@ The build spec (§6) defines the schema and says: *"You may improve internals; d
 - Plus: the schema matches the spec exactly.
 - Minus: rules the spec calls invariants (§2) would hold only as long as every code path remembers them.
 
-**B. Make small, additive changes (chosen)**: extra constraints, one nullable column, and helper functions. Nothing is renamed or removed.
+**B. Make small, additive changes (chosen)**: extra constraints, two nullable columns (`settings.display_name` in 0001, `partner_emails.error` in migration 0002), and helper functions. Nothing is renamed or removed.
 - Plus: more of the rules are guaranteed by the database. Existing queries written against §6 still work.
 - Minus: the schema no longer matches the spec byte for byte, so this list must be kept up to date.
 
@@ -44,8 +44,8 @@ These are the differences. Every table and column of §6 exists with the same na
 
 ## Consequences
 
-- `lib/supabase/database.types.ts` is generated from the real database, so the TypeScript types include these additions automatically.
-- Any future schema change goes in a *new* migration file (`0002_…sql`), never an edit to `0001_init.sql` once it has been applied. Add a row to this table, or write a new ADR if the change is bigger.
+- `lib/supabase/database.types.ts` is generated from the real database, not written by hand, so it includes these additions. It doesn't update itself: after every new migration, regenerate it (the command is at the top of that file) and run `npm run typecheck`.
+- Any future schema change goes in a *new* migration file with the next number (`0003_…sql` at the time of writing), never an edit to one already applied (0001 and 0002 both are). New tables must repeat 0001's `revoke all … from anon, authenticated, service_role`. Add a row to this table, or write a new ADR if the change is bigger.
 
 ## What would make us revisit this
 

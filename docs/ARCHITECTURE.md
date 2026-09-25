@@ -13,7 +13,7 @@ Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supaba
                  │ HTTPS
                  ▼
  ┌──────────────────────────────┐          ┌──────────────────────────────────┐
- │  Vercel (region fra1)        │  SQL over │  Supabase (Frankfurt)            │
+ │  Vercel (region fra1)        │ REST over │  Supabase (Frankfurt)            │
  │  Next.js 16                  │  HTTPS    │  Postgres 17                     │
  │   proxy.ts   login gate      │ ────────► │   9 tables, RLS on every one     │
  │   app/…      pages           │ (publish- │   Auth (magic link + code)       │
@@ -31,12 +31,14 @@ Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supaba
                              Resend (weekly partner email) ◄── /api/tick
 ```
 
+supabase-js sends HTTPS requests to Supabase's REST API (PostgREST) and Auth API; PostgREST turns them into SQL inside Supabase, so the app never sends SQL itself.
+
 ## The parts, and what each is responsible for
 
 | Part | Where | Job |
 |---|---|---|
 | **Proxy** | `proxy.ts` | Runs before every request: refreshes the login cookie, sends logged-out visitors to `/login`. |
-| **Pages** (Server Components) | `app/(app)/*/page.tsx` | Read your data straight from Postgres while rendering, and send finished HTML. |
+| **Pages** (Server Components) | `app/(app)/**/page.tsx` (Today is `app/(app)/page.tsx`; also `log/`, `tracks/`, `tracks/[id]/gate/`, `plans/[id]/`, `stuck/`, `review/`, `settings/`) | Read your data straight from Postgres while rendering, and send finished HTML. |
 | **Server actions** | `lib/actions/*.ts` | Every change you make (save, park, plan…): check you're logged in, validate with zod, apply the rule from `lib/rules.ts`, write, and return `{ok, data}` or `{ok:false, message}`. |
 | **Business rules** | `lib/rules.ts` | "One live item per track", "parking needs a reason", "a plan needs 4+ words", gates. Pure functions, tested. |
 | **Time** | `lib/time.ts` | Everything that turns "09:00 in Istanbul" into a UTC instant, and back. Pure, tested. |
@@ -91,7 +93,7 @@ On Monday evening you add a plan: *If Tuesday 07:30 at my desk, then I open the 
 7. **Stale check**: the row is a few seconds late, not more than 2 hours, so it will be sent.
 8. **Last-second checks**: `skipReason` asks whether anything changed since the row was created. If you'd tapped **Done** on Monday night, the row gets `error = 'skipped: plan already done'` and nothing is sent. (The same check stops a timer you stopped, a gate you already decided, a parked item you already handled, and a review day you moved.)
 9. **Send**: the route loads your push subscriptions (one per device you enabled) and calls `sendPush` (`lib/push.ts`). `web-push` encrypts `{title, body, url: "/plans/<id>"}` for each device and POSTs it to Apple's push service, signed with the VAPID private key (ADR 0011).
-10. **Record**: if at least one device accepted it, `sent` goes up by one. If Apple says a device is gone (404/410), that subscription row is deleted. Any other failure is written to the row's `error` and **not retried** (at most once, ADR 0008). The route logs one line: `{"materialised":0,"sent":1,"failed":0,"ms":180}`.
+10. **Record**: if Apple says a device is gone (404/410), that subscription row is deleted. If at least one device accepted the push, `sent` goes up by one. If none did, `failed` goes up and the first device's failure message is written to the row's `error`. Either way it is **not retried** (at most once, ADR 0008). (A user with no devices at all gets `error = 'no devices'`.) The route logs one line: `{"materialised":0,"sent":1,"failed":0,"ms":180}`.
 
 **On the phone:**
 11. Apple delivers the push. iOS wakes `public/sw.js`, whose `push` handler calls `showNotification("If-then plan", {body: "If 07:30 at my desk, then I…"})`. It *always* shows something, because iOS punishes silent pushes.
@@ -104,7 +106,7 @@ What makes this safe to run every minute, forever: step 5 can't create a duplica
 It's Sunday (your review day). Whether or not you did the review, your partner gets your week (spec §1.7).
 
 1. **Every minute**, pg_cron calls `/api/tick` exactly as in trace (b). Steps 1–3 run as always.
-2. **Step 4 in `app/api/tick/route.ts`** looks at every user with a `partner_email`: is it their review day (`localDayOfWeek(now, tz) === review_dow`), and is it 21:00 or later there (`localTime(now, tz) >= "21:00"`)? Before 21:00 nothing happens. At 21:00 the week is `mondayOf(today)`, the Monday that started it.
+2. **Step 4 in `app/api/tick/route.ts`** looks at every user with a `partner_email`: is it their review day (`localDayOfWeek(now, tz) === review_dow`), and is it 21:00 or later there (`localTime(now, tz) >= "21:00"`)? Before 21:00 nothing happens. At 21:00 the week is `reviewWeekOf(today)` (`lib/time.ts`): the Monday-to-Sunday week with most of its days behind you. For a Sunday review that's the Monday that started this week; for a Monday–Wednesday review it's the week before.
 3. **Claim the week.** It inserts `(user_id, week_start)` into `partner_emails` with "on conflict do nothing". The primary key lets exactly one insert succeed. The tick at 21:00 gets the row back; the ticks at 21:01, 21:02… get nothing and move on. It's the same at-most-once trick as the notification claim (ADR 0008).
 4. **Compose.** `composePartnerEmail` (`lib/partner-email.ts`) gathers the week with five queries, filtered by your `user_id` (the scheduler uses the service role, which sees everyone): was this week's review completed; the week's log entries; what's live; next week's plans; gate decisions made this week. `buildPartnerEmail` (`lib/email.ts`, pure and tested) turns that into plain text. The subject is "Yiğit's week — 21–27 Sep 2026".
 5. **Send.** `sendEmail` calls Resend with an **idempotency key** `partner-email/<user>/<week>`. If the same key arrives twice within 24 hours, Resend sends once: a second guard, in case two ticks ever raced past step 3.

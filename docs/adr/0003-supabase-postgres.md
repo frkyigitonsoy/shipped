@@ -28,12 +28,12 @@ The app needs: a place to keep items, plans, log entries and reviews; user login
 
 ## Decision
 
-Supabase Postgres for data, Supabase Auth for login, and `pg_cron` + `pg_net` + Vault for scheduling. The whole schema is one migration file: `supabase/migrations/0001_init.sql`.
+Supabase Postgres for data, Supabase Auth for login, and `pg_cron` + `pg_net` + Vault for scheduling. The schema lives in `supabase/migrations/`, applied in number order: `0001_init.sql` creates the tables, indexes and policies, and each later change is a new numbered file (currently `0002_partner_email_error.sql`, which adds `partner_emails.error`). An applied migration is never edited.
 
 ## Consequences
 
 - Business rules that *can* be database constraints *are* (CHECKs, the partial unique index, `unique (user_id, dedupe_key)`), so they hold even if app code has a bug.
-- The browser talks to Supabase with the public (publishable) key, and RLS decides what it may see. The secret key exists only on the server, for the scheduler (ADR 0005).
+- The app talks to Supabase from the server, as the logged-in user: the publishable key plus that user's session cookie (`lib/supabase/server.ts`), so RLS decides what each request may see. (`lib/supabase/client.ts` exists for browser-side queries, but nothing uses it today.) The secret key exists only on the server, for the scheduler (ADR 0005).
 - The RUNBOOK covers the free-tier pause and how to unpause.
 - Supabase's newer key names are "publishable" (was "anon") and "secret" (was "service_role"). The environment variables keep the spec's names, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, and hold the new-style keys.
 

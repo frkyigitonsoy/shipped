@@ -45,8 +45,8 @@ Where each key is used:
 | Code | Key | Runs as | RLS |
 |---|---|---|---|
 | Pages, server actions (`lib/supabase/server.ts`) | publishable + the user's session cookie | `authenticated` | yes |
-| Browser (`lib/supabase/client.ts`) | publishable + session | `authenticated` | yes |
-| `proxy.ts` | publishable, only to refresh the session | — | — |
+| Browser (`lib/supabase/client.ts`) | publishable + session | `authenticated` | yes (the file exists, but nothing imports it today: reads and writes go through Server Components and server actions, ADR 0010) |
+| `proxy.ts` | publishable, only to verify and refresh the login session (`getClaims()`); it queries no tables | — | — |
 | `/api/tick` (`lib/supabase/service.ts`) | **secret** | `service_role` | bypassed |
 
 ## Consequences

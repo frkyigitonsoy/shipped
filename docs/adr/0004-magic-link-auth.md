@@ -8,7 +8,7 @@ The app has exactly one user and no signup flow (spec §1 non-goals). Login must
 
 An iPhone quirk decides the design: **a Home Screen web app has its own cookie storage, separate from Safari.** When you tap a link in the Mail app, it opens in Safari, not in the installed app. So a classic magic link logs *Safari* in, while the Home Screen app, where you actually use Shipped, stays logged out.
 
-Two more terms:
+Three more terms:
 - **Magic link:** a one-time login link sent by email; clicking it proves you own the address.
 - **OTP (one-time password):** a short code, here 6 digits, sent by email and typed into the app. Same proof, but it doesn't depend on which app opens the link.
 - **PKCE** ("pixie"): a safety mechanism where the browser that *asks* for the login keeps a secret, and the link only works in that same browser. It's what makes a stolen link useless, and also why a link requested in the Home Screen app fails in Safari.
@@ -29,13 +29,13 @@ Two more terms:
 
 **D. Magic link + the same email carrying a 6-digit code (chosen).**
 - Plus: on a laptop, click the link; in the Home Screen app, type the code. One email, one Supabase call (`signInWithOtp`), two ways to finish. No password exists to leak.
-- Minus: you must edit the Magic Link email template in the Supabase dashboard once, so it includes the code (`{{ .Token }}`) and a link that works in any browser (`token_hash`). Covered in `docs/SETUP.md`.
+- Minus: you must edit two email templates in the Supabase dashboard once, Magic Link and Confirm signup, so each includes the code (`{{ .Token }}`) and a link that works in any browser (`token_hash`). Supabase uses Confirm signup for the very first login (that's when `signInWithOtp` creates the account) and Magic Link after that. Covered in `docs/SETUP.md` §2.6.
 
 ## Decision
 
-- `app/login/page.tsx` asks for the email, then shows "Check your email: tap the link, or type the code here."
+- `app/login/page.tsx` renders the two-step form in `app/login/LoginForm.tsx`: it asks for the email, then says "We sent an email to <your email>. Type the code from it here. On a computer you can also just tap the link.", with a box for the code.
 - A server action calls `supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: <app>/auth/callback } })`.
-- **Link path:** `app/auth/callback/route.ts` accepts either `?token_hash=…&type=email` (works in any browser; this is what our email template sends) or `?code=…` (Supabase's default PKCE link, which works only in the browser that asked). It then sets the session cookie and redirects to `/`.
+- **Link path:** `app/auth/callback/route.ts` accepts either `?token_hash=…&type=email` (works in any browser; this is what our email template sends) or `?code=…` (Supabase's default PKCE link, which works only in the browser that asked). It then sets the session cookie and redirects to the link's `next` page if it has one (checked by `lib/safe-next.ts`), otherwise to `/`. Our template's `token_hash` link carries no `next`, so it lands on `/`. A failed or expired link goes to `/login?error=link`.
 - **Code path:** a server action calls `supabase.auth.verifyOtp({ email, token, type: 'email' })`, which sets the session cookie in *whatever* app you typed it in.
 - After the owner's first login, **new signups are disabled** in the Supabase dashboard (SETUP.md). The login form then only works for the existing account.
 - Sessions live in cookies managed by `@supabase/ssr` and are refreshed by `proxy.ts` on each request.

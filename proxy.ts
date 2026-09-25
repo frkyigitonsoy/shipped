@@ -10,8 +10,9 @@
  *      files) are let through.
  *
  * Why the redirect lives here and not in each page: one place to get right.
- * Pages still check the user themselves (defense in depth); RLS is the final
- * guard, because a request without a session sees zero rows anyway (ADR 0005).
+ * Pages still check the user themselves (defense in depth), and the database is
+ * the final guard: a request without a session runs as `anon`, which has no
+ * table grants, so it's refused with "permission denied" (ADR 0005).
  */
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";

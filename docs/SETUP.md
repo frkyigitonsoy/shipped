@@ -14,8 +14,8 @@ This guide is written for someone who has never deployed a web app. Follow it to
 
 Node.js runs JavaScript outside a browser, and every command below needs it.
 
-1. In Terminal, run `node -v`. If it prints `v24.x.x`, skip to step 1.
-2. Otherwise download the **LTS** macOS installer from <https://nodejs.org> and run it. Or, if your Mac has Homebrew, run `brew install node@24` (on older Intel Macs where Homebrew has no prebuilt Node, use the nodejs.org installer).
+1. In Terminal, run `node -v`. If it prints `v24.x.x`, skip to "Then install the project's packages" below.
+2. Otherwise download the **LTS** macOS installer from <https://nodejs.org> and run it. Or, if your Mac has Homebrew, run `brew install node@24` and then `brew link --force node@24` (Homebrew doesn't put versioned formulas like `node@24` on your PATH until you link them). On older Intel Macs where Homebrew has no prebuilt Node, use the nodejs.org installer.
 3. Open a new Terminal window and run `node -v` again. You should see `v24…`.
 
 Then install the project's packages, from the project folder:
@@ -44,7 +44,7 @@ npm install
 ## 2. Supabase: database and login
 
 ### 2.1 Create the project
-1. Go to <https://supabase.com/dashboard> and sign in (use the **same email you'll log in to Shipped with**: see 2.4).
+1. Go to <https://supabase.com/dashboard> and sign in (use the **same email you'll log in to Shipped with**: see "Email limits" at the end of 2.6).
 2. **New project.** Name: `shipped`. Region: **Central EU (Frankfurt)**, which is close to Istanbul and to the Vercel region we use. Generate a database password and save it in your password manager (you won't need it day to day).
 3. Wait until the project says it's ready (about 2 minutes).
 
@@ -62,7 +62,7 @@ Go to **Project Settings → API Keys**:
 4. ✅ **Check:** **Table Editor** lists nine tables (`items`, `log_entries`, `notifications`, …), each with a shield or "RLS enabled" badge.
 5. ✅ **Check the rules:** run `supabase/tests/selftest.sql` the same way. The result is a red "error" whose message lists 22 checks, all `rejected …` or matching their `(expect …)`. The error is on purpose: it undoes the test (RUNBOOK → "Check the rules in SQL").
 
-*(The migration itself enables the `pg_cron`, `pg_net`, `vault` and `moddatetime` extensions, so there's nothing to switch on by hand. If it errors with "permission denied to create extension", enable `pg_cron` and `pg_net` under **Database → Extensions** and run the file again.)*
+*(The migration itself enables the `pg_cron`, `pg_net`, `supabase_vault` (Vault) and `moddatetime` extensions, so there's nothing to switch on by hand. If it errors with "permission denied to create extension", enable `pg_cron` and `pg_net` under **Database → Extensions** and run the file again.)*
 
 ### 2.4 The secret key → `.env.local`  ← *start here for Yiğit's install*
 **Project Settings → API Keys → Secret keys.** If the list is empty, press **Create secret key** (name it `shipped-scheduler`). Copy it (`sb_secret_…`) into `.env.local` after `SUPABASE_SERVICE_ROLE_KEY=`.
@@ -97,7 +97,7 @@ For each: set **Subject** to `Your Shipped login code` and replace the body with
 
 Press **Save** on each.
 
-> **Email limits.** Supabase's built-in email sender only delivers to **members of your Supabase organisation** (the email you signed up to Supabase with), and only a few per hour. That's fine for one owner. If you ever see "Email address not authorized", log in with your Supabase account's email. If you hit the rate limit, wait an hour or set up custom SMTP with Resend (RUNBOOK → "Login emails").
+> **Email limits.** Supabase's built-in email sender only delivers to **members of your Supabase organisation** (the email you signed up to Supabase with), and only a few per hour. That's fine for one owner. If the login page says the built-in email "only sends to members of your Supabase organisation", log in with your Supabase account's email instead. If you hit the rate limit, wait an hour or set up custom SMTP with Resend (RUNBOOK → "Login emails").
 
 ## 3. Resend: the weekly partner email
 
@@ -170,7 +170,7 @@ Why: Shipped has exactly one user. With signups off, the login form only works f
    select status_code, left(content, 120) as body, created
      from net._http_response order by created desc limit 5;
    ```
-   You want `200` and a body like `{"materialised":2,"sent":0,"failed":0,...}`. A `401` means the secret in Vault differs from Vercel's `TICK_SECRET` (repeat step 4.4 and this step).
+   You want `200` and a body like `{"materialised":2,"sent":0,"failed":0,...}`. A `401` means the secret in Vault differs from Vercel's `TICK_SECRET` (repeat step 4.4, then 4.5 (the redeploy), then this step).
 5. Delete `supabase/cron.local.sql`.
 
 ## 8. Put it on your iPhone
@@ -179,7 +179,7 @@ Why: Shipped has exactly one user. With signups off, the login form only works f
 2. Tap **Share** (the square with the arrow; on iOS 26+ it may be behind **•••**) → **Add to Home Screen** → keep **Open as Web App** on → **Add**.
 3. Open **Shipped from the Home Screen** (not from Safari) and log in there **with the code**. The Home Screen app has its own login, separate from Safari.
 4. Go to **Settings → Enable notifications** → **Allow**.
-5. Tap **Send test notification**. ✅ It should arrive within a few seconds.
+5. Tap **Send test**. ✅ It should arrive within a few seconds (the page also shows "Sent to 1 of 1 device(s)").
 
 Then fill in your times, your partner's name and email, and your forgiveness line in **Settings**.
 

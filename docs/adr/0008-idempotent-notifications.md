@@ -27,14 +27,14 @@ There are two separate "twice" problems:
 
 **C. Let the database arbitrate (chosen)**, with one mechanism per problem:
 1. **Dedupe key + unique constraint.** Each notification has a name: `morning:2026-09-26`, `plan:<id>`, `gate_due:<item>:<date>`. The table has `unique (user_id, dedupe_key)`, and the tick inserts with `on conflict do nothing`. Creating is idempotent: the second insert quietly does nothing.
-2. **Atomic claim.** One SQL statement finds due rows *and* stamps `sent_at` in the same transaction: `update … where id in (select … for update skip locked) returning *`. `FOR UPDATE` locks the chosen rows, and `SKIP LOCKED` makes a concurrent run skip them instead of waiting. Only the rows a run *claimed* get sent, so no row is ever claimed twice.
+2. **Atomic claim.** One SQL statement finds due rows *and* stamps `sent_at` in the same transaction: `with due as materialized (select id … for update skip locked) update notifications … from due … returning *`. `FOR UPDATE` locks the chosen rows, `SKIP LOCKED` makes a concurrent run skip them instead of waiting, and `as materialized` makes Postgres run the locking sub-query exactly once. (The spec writes it as `update … where id in (select … for update skip locked)`; the CTE form is the same idea, made explicit.) Only the rows a run *claimed* get sent, so no row is ever claimed twice.
 
 - Plus: no extra service; correct under concurrency; easy to test (run it twice, count rows).
 - Minus: it's **at most once**, not exactly once. If the push service call fails *after* the claim, the row is marked sent with an `error`, and it's not retried. We chose "might miss one" over "might send two" on purpose.
 
 ## Decision
 
-Option C, in `supabase/migrations/0001_init.sql` (`unique (user_id, dedupe_key)` and `claim_due_notifications()`) and `app/api/tick/route.ts`. Dedupe-key formats are defined once, in `lib/schedule.ts` (`dedupeKey`).
+Option C, in `supabase/migrations/0001_init.sql` (`unique (user_id, dedupe_key)` and `claim_due_notifications()`) and `app/api/tick/route.ts`. Dedupe keys are built in one place, `dedupeKey` in `lib/schedule.ts`, which also reads them back (`planIdFromKey`, `timerSourceFromKey`, `itemRefFromKey`, `dateFromKey`). The `stuck_timer:<id>:` prefix also appears in LIKE queries in `lib/actions/plans.ts`, `app/(app)/plans/[id]/page.tsx` and `app/(app)/stuck/page.tsx`: change a key format there too.
 
 The weekly partner email uses the same idea: `partner_emails` has primary key `(user_id, week_start)`. The tick *inserts that row first* and sends only if the insert succeeded. Resend also gets an idempotency key (`partner-email/<user>/<week>`), so even two racing sends become one email. What happens after a failure depends on its kind (`sendEmail` reports `retryable`):
 - **temporary** (network, 5xx, 429 rate limit): the row is deleted so a later tick retries. That only happens on review day, so retries stop at midnight;
