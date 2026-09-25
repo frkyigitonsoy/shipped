@@ -3,3 +3,8 @@
 .env
 .env*.local
 supabase/cron.local.sql
+
+# Not needed to build or run the app: Claude's dev-server settings and the
+# local TypeScript cache (next build makes its own).
+.claude/
+tsconfig.tsbuildinfo
