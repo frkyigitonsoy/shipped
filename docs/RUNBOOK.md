@@ -178,5 +178,6 @@ Git history, `.env.local` and the Vercel link (`.vercel/`) move with the folder.
 ## Deploy and roll back
 
 - Deploy: `npm run check`, commit, `git push` (the GitHub backup), then `npx vercel@latest deploy --prod`.
+- **Deploy shows "Blocked"**, or Vercel emails "<address> attempted to deploy … but they're not a member of the team": since the GitHub remote exists, the CLI sends the commit's author email, and on the free plan only the account owner may deploy. The author email must be your Vercel account's (`git config user.email`, set for this repo). Fix it, make a new commit, deploy again.
 - Roll back to the previous version: Vercel → Project → **Deployments** → the last good one → **⋯ → Promote to Production** (or `npx vercel@latest rollback`).
 - A database change is never rolled back by a Vercel rollback. Schema changes go in a new migration file with the next unused number (today `supabase/migrations/0003_…sql`), written so the previous app version still works with them.
