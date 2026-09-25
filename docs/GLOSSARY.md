@@ -66,6 +66,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Enum (enumerated type).** A database type with a fixed list of allowed values, e.g. `track` is one of `cash`, `build`, `signal`. Typos are rejected.
 
+**Environment drift.** The same code behaving differently in two places because their settings differ, e.g. `.env.local` and Vercel holding different values. Shipped avoids it with one direction of copying: edit `.env.local`, then `npm run vercel-env` copies it to Vercel (ADR 0013). `vercel env pull` can't go the other way here, because production values are sensitive and can't be read back.
+
 **Environment variable.** A named setting given to a program from outside its code (`TICK_SECRET=…`). Secrets live in environment variables so they never appear in the repository. Locally they're in `.env.local`; on Vercel they're set in the project settings.
 
 **Error boundary.** A React component that catches errors thrown while rendering the pages inside it and shows a fallback instead of a blank screen. Ours is `app/(app)/error.tsx`.
