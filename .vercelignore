@@ -1,0 +1,5 @@
+# Files the Vercel CLI must never upload. It already skips .env.local by
+# default; listing the secret-bearing files here makes that explicit.
+.env
+.env*.local
+supabase/cron.local.sql

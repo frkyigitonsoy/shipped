@@ -29,6 +29,8 @@ Option B:
 - `vercel.json` pins functions to **`fra1` (Frankfurt)**, next to the Supabase database in `eu-central-1`. Vercel's default is Washington, D.C. (`iad1`), which would add roughly 90 ms to *every* database query, and one page may make several.
 - `docs/SETUP.md` has the exact commands: `vercel link`, the env-copy loop, `vercel deploy --prod`.
 - Vercel marks production variables as **sensitive** by default: they can't be viewed again in the dashboard, only replaced. `.env.local` stays the source of truth.
+- The CLI never uploads `.env.local` (it's on its built-in ignore list). `.vercelignore` repeats that explicitly and adds `supabase/cron.local.sql`, the generated file with the real tick secret.
+- `vercel link` appends a `VERCEL_OIDC_TOKEN` line to `.env.local` and `.env*` to `.gitignore`. The token is for Vercel's own services and Shipped doesn't use it; `.gitignore` has `!.env.example` so the template stays committed.
 
 ## Consequences
 

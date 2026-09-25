@@ -19,3 +19,5 @@ supabase/cron.local.sql
 # OS / editor noise
 .DS_Store
 npm-debug.log*
+.env*
+!.env.example

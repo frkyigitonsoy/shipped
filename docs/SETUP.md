@@ -2,7 +2,7 @@
 
 This guide is written for someone who has never deployed a web app. Follow it top to bottom. Every step says **where to click** and **how to know it worked**. Supabase and Vercel rename menu items now and then; if a label doesn't match exactly, look for the closest one.
 
-> **Status for Yiğit's install (25 Sep 2026):** steps 0, 1 and 2.1–2.3 (both migrations and the self-test) were done during the build. Start at **2.4**, then continue in order. The checklist in the build conversation lists the same steps.
+> **Status for Yiğit's install (25 Sep 2026):** steps 0, 1, 2.1–2.3 (both migrations and the self-test) and 4 were done during the build. The production domain is **https://shipped-gamma.vercel.app** (Vercel project `studio-79cd/shipped`). Still to do: 2.4, 2.5, 2.6, 3, then 5–8. After adding keys to `.env.local`, re-run step 4.4 (`npm run vercel-env -- https://shipped-gamma.vercel.app`) and 4.5 (redeploy).
 
 **You will need:** a Mac with a terminal, an email address, about 45 minutes, and your iPhone (iOS 16.4 or newer).
 
