@@ -78,6 +78,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Forced dialog (resolution).** The choice the UI makes you take before a second item can go live in a track: park, retire or mark done the current one. The choice reaches the server as a `resolution` (tied to the id of the item you saw), and `makeRoom()` demotes the current item before promoting the new one. ADR 0006.
 
+**Force push / rewriting history.** Replacing commits that are already on a remote with changed versions, e.g. the same commits with a corrected author email. Each rewritten commit gets a new hash, so GitHub has to be told to accept the replacement: `git push --force-with-lease`, which refuses if anyone else pushed in the meantime. Fine for a repo only you use; avoid it on shared branches.
+
 **Foreign key.** A column whose value must match a row in another table (`plans.item_id` must be a real `items.id`). Postgres checks it on every write.
 
 **Forgiveness line.** A sentence you write for yourself (in Settings) and read in large type when you press "I'm stuck". The default: "Lost time is lost. Blaming myself won't get it back; the next 10 minutes might."
