@@ -1,6 +1,6 @@
 # ADR 0013: Deploying with the Vercel CLI from this folder
 
-**Status:** Accepted · **Date:** 2026-09-25
+**Status:** Accepted · **Date:** 2026-09-25 · **Updated:** 2026-09-26 (code backed up to a private GitHub repo; plan for preview deployments)
 
 ## Context
 
@@ -29,16 +29,19 @@ Option B:
 - `vercel.json` pins functions to **`fra1` (Frankfurt)**, next to the Supabase database in `eu-central-1`. Vercel's default is Washington, D.C. (`iad1`), which would add roughly 90 ms to *every* database query, and one page may make several.
 - `docs/SETUP.md` has the exact commands: `vercel link`, the env-copy loop, `vercel deploy --prod`.
 - Vercel marks production variables as **sensitive** by default: they can't be viewed again in the dashboard, only replaced. `.env.local` stays the source of truth.
-- The CLI never uploads `.env.local` (it's on its built-in ignore list). `.vercelignore` repeats that explicitly and adds `supabase/cron.local.sql`, the generated file with the real tick secret.
+- The CLI never uploads `.env.local` (it's on its built-in ignore list). `.vercelignore` repeats that explicitly and adds `supabase/cron.local.sql`, the generated file with the real tick secret. It also skips `.claude/` and `tsconfig.tsbuildinfo`, which the build doesn't need.
 - `vercel link` appends a `VERCEL_OIDC_TOKEN` line to `.env.local` and `.env*` to `.gitignore`. The token is for Vercel's own services and Shipped doesn't use it; `.gitignore` has `!.env.example` so the template stays committed.
+- **Update, 26 Sep 2026:** the code is also pushed to a **private** GitHub repository, `shipped`, as an off-machine backup. GitHub is deliberately **not** connected to Vercel: deploys still come only from this folder through the CLI, until v2 work starts (see below).
 
 ## Consequences
 
-- To ship a change: `npm run check`, commit, then `npx vercel@latest deploy --prod`.
+- To ship a change: `npm run check`, commit, `git push`, then `npx vercel@latest deploy --prod`.
 - **Changing an environment variable needs a redeploy.** `NEXT_PUBLIC_*` values are baked into the JavaScript at build time.
 - The URL printed by `vercel deploy` is that deployment's private URL. The public address is the project's production domain (`https://<project>.vercel.app`), and that's the one pg_cron and the phone use.
 
 ## What would make us revisit this
 
-- Wanting an off-machine backup, or deploys on every push: add a GitHub repo and connect it in Vercel (Project → Settings → Git). Environment variables stay as they are.
+- **When v2 work starts:** connect the GitHub repo to Vercel (Project → Settings → Git). Every pushed branch then gets a *preview deployment*, its own URL for trying a change before it goes live, and `main` deploys to production by itself. Two things must be settled first:
+  - Previews run with the **Preview** environment's variables. Today every variable is Production-only, so a preview wouldn't even start.
+  - If Preview simply gets the production values, every preview reads and writes the **production Supabase database**: your real items, plans and log, and a preview's test "I'm stuck" timer would land in your real notifications. The planned fix is a separate Supabase project for previews (free plan), with its own keys in the Preview environment. pg_cron only ever calls the production domain, so previews never run the scheduler either way.
 - A second person contributes code.

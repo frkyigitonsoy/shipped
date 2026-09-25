@@ -66,7 +66,7 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Enum (enumerated type).** A database type with a fixed list of allowed values, e.g. `track` is one of `cash`, `build`, `signal`. Typos are rejected.
 
-**Environment drift.** The same code behaving differently in two places because their settings differ, e.g. `.env.local` and Vercel holding different values. Shipped avoids it with one direction of copying: edit `.env.local`, then `npm run vercel-env` copies it to Vercel (ADR 0013). `vercel env pull` can't go the other way here, because production values are sensitive and can't be read back.
+**Environment drift.** The same code behaving differently in two places because their settings differ, e.g. `.env.local` and Vercel holding different values. Shipped avoids it with one direction of copying: edit `.env.local`, then `npm run vercel-env` copies it to Vercel (ADR 0013). `vercel env pull` can't go the other way here: production values are sensitive, so a pull writes `[SENSITIVE]` instead of each secret (RUNBOOK → Keeping local env in sync).
 
 **Environment variable.** A named setting given to a program from outside its code (`TICK_SECRET=…`). Secrets live in environment variables so they never appear in the repository. Locally they're in `.env.local`; on Vercel they're set in the project settings.
 
@@ -91,6 +91,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 **Gate review / 6-week bet.** A build-track item is a bet with a fixed length (42 days). On day one you write its gates ("Continue if… / Kill if…"). On the gate date you must decide, continue or kill, before anything else can take the build slot.
 
 **Git / commit / .gitignore.** Git records the project's history; a commit is one saved snapshot with a message. `.gitignore` lists files Git must never record: `.env.local`, `supabase/cron.local.sql`, `.next/`, `node_modules/`.
+
+**GitHub / remote.** GitHub stores copies of Git repositories online. A *remote* is such a copy that your local repository sends commits to with `git push`. Shipped's is the private repo `shipped`, kept as an off-machine backup and not connected to Vercel (ADR 0013).
 
 **Grant.** Permission for a database *role* to use a table or function at all (`grant select on items to authenticated`). Checked *before* row-level security.
 
@@ -171,6 +173,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 **Postgres (PostgreSQL).** The open-source relational database underneath Supabase: tables, SQL, constraints, transactions.
 
 **PostgREST.** The server Supabase runs in front of Postgres (the "auto-generated API"). A call like `supabase.from("log_entries").insert(…)` sends it an HTTPS request; PostgREST turns that into SQL and runs it as the caller's database role (`anon` or `authenticated`), so grants and RLS apply. Its errors carry the Postgres error code, which `lib/db-errors.ts` turns into sentences.
+
+**Preview deployment.** A deployment of an unfinished change at its own URL, separate from production, so you can try it first. Vercel makes one per pushed branch once GitHub is connected. Planned for v2, with its own Supabase project (ADR 0013).
 
 **Primary key.** The column(s) that uniquely identify each row; Postgres refuses a second row with the same value, and the value can never be NULL. Most tables use `id uuid primary key`. `settings` uses `user_id` (one settings row per user), and `partner_emails` uses `(user_id, week_start)`, which makes "one partner email per user per week" a database rule. ADR 0008.
 

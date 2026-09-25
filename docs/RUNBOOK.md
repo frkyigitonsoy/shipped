@@ -77,6 +77,18 @@ select count(*) filter (where status <> 'succeeded') as failed_runs, count(*) as
 select pid, state from pg_stat_activity where application_name ilike 'pg_cron scheduler';
 ```
 
+## Keeping local env in sync
+
+**Environment drift** is the same code behaving differently in two places because their settings differ. Shipped's settings exist twice: `.env.local` on your Mac and the Production variables in Vercel. Copying goes **one way only**: `.env.local` is the source of truth (ADR 0013).
+
+1. Change the value in `.env.local`.
+2. `npm run vercel-env -- https://shipped-gamma.vercel.app` copies every variable to Vercel without printing it. It swaps your local `NEXT_PUBLIC_APP_URL` (`http://localhost:3000`) for the production URL, the one intended difference.
+3. Redeploy: `npx vercel@latest deploy --prod`. `NEXT_PUBLIC_*` values are baked in at build time.
+4. Check the names: `npx vercel@latest env ls production`. Values show as hidden; that's expected.
+
+- **Never run `vercel env pull` over `.env.local`.** Vercel stores production values as *sensitive*. A production pull writes the literal text `[SENSITIVE]` instead of each secret, and the default pull (the empty Development environment) brings back only `VERCEL_OIDC_TOKEN`. Either way your local keys are gone (both checked on 26 Sep 2026).
+- **`.env.local` is the only readable copy of your secrets.** Keep a copy in your password manager. If it's ever lost, don't try to recover the values: rotate every secret (next section).
+
 ## Rotate secrets
 
 Rotate when a secret may have leaked (pasted somewhere, committed, shown on screen), or yearly.
@@ -165,6 +177,6 @@ Git history, `.env.local` and the Vercel link (`.vercel/`) move with the folder.
 
 ## Deploy and roll back
 
-- Deploy: `npm run check && npx vercel@latest deploy --prod`
+- Deploy: `npm run check`, commit, `git push` (the GitHub backup), then `npx vercel@latest deploy --prod`.
 - Roll back to the previous version: Vercel → Project → **Deployments** → the last good one → **⋯ → Promote to Production** (or `npx vercel@latest rollback`).
 - A database change is never rolled back by a Vercel rollback. Schema changes go in a new migration file with the next unused number (today `supabase/migrations/0003_…sql`), written so the previous app version still works with them.
