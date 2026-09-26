@@ -141,7 +141,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 20: The freeze protocol
 **Look at:** `app/(app)/stuck/StuckFlow.tsx`, `app/(app)/stuck/page.tsx`, `lib/actions/stuck.ts`.
-**Start at:** `lib/actions/stuck.ts:20` (`startStuck`)
+**Start at:** `lib/actions/stuck.ts:21` (`startStuck`)
 **What it does:** name the feeling, read your forgiveness line, shrink the step to 10 minutes, start a timer. The "10 minutes done" push arrives even if the app is closed. At the end: log it, or another 10.
 **Why this way:** the screen keeps no hidden state that matters. The session lives in `stuck_events` and the timer in a `notifications` row, so leaving and coming back (or tapping the push) picks up where you were.
 **Question:** how does `/stuck` know, after a reload, when your current timer started?

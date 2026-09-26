@@ -50,12 +50,17 @@ export default async function StuckPage({ searchParams }: PageProps<"/stuck">) {
     }
   }
 
+  const { data: live } = await supabase.from("items").select("id, title, tracks(name, status)").eq("status", "live");
+  const items = (live ?? [])
+    .filter((i) => i.tracks?.status === "active")
+    .map((i) => ({ id: i.id, title: i.title, track: i.tracks?.name ?? "" }));
+
   return (
     <>
       <Link href="/" className="inline-flex min-h-11 items-center text-sm text-ink-2">
         ‹ Today
       </Link>
-      <StuckFlow forgiveness={settings.forgiveness_line} active={active} />
+      <StuckFlow forgiveness={settings.forgiveness_line} active={active} items={items} />
     </>
   );
 }

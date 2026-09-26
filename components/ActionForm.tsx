@@ -51,6 +51,7 @@ export function ActionForm<T>({
   actions,
   className = "flex flex-col gap-4",
   resetOnSuccess = false,
+  beforeSubmit,
 }: {
   action: Action<T>;
   onSuccess?: (data: T) => void;
@@ -60,6 +61,8 @@ export function ActionForm<T>({
   actions: ReactNode;
   className?: string;
   resetOnSuccess?: boolean;
+  /** Runs first; return false to hold the submit (e.g. to show advice). */
+  beforeSubmit?: (form: HTMLFormElement) => Promise<boolean>;
 }) {
   const [state, formAction] = useActionState(withNetworkErrors(action), null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -77,9 +80,19 @@ export function ActionForm<T>({
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const element = event.currentTarget;
     // Include the button that was pressed, like a normal form submit would.
-    const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
-    startTransition(() => formAction(form));
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    if (!beforeSubmit) {
+      const form = new FormData(element, submitter);
+      startTransition(() => formAction(form));
+      return;
+    }
+    void beforeSubmit(element).then((go) => {
+      if (!go) return;
+      const form = new FormData(element, submitter);
+      startTransition(() => formAction(form));
+    });
   }
 
   return (

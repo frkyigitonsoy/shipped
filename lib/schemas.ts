@@ -246,6 +246,11 @@ export const FEELINGS = ["overwhelm", "fear", "no_conviction", "other"] as const
 export const stuckStartSchema = z.object({
   feeling: z.enum(FEELINGS, { error: "Pick what's going on (any answer is fine)." }),
   tiny_step: requiredText("Write the 10-minute version of the step.", 300),
+  // v2 §7.1: the item it's about, and what the coach offered (if it ran).
+  item_id: optionalUuid,
+  ai_message: optionalText(1000),
+  ai_options: optionalText(2000),
+  chosen_option: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).max(2).optional()),
 });
 export const stuckIdSchema = z.object({ id: uuidField });
 

@@ -32,11 +32,17 @@ export type ProposalKind = RawProposal["kind"];
 /** A checked proposal, ready to store. Payloads are normalised (plans carry UTC too). */
 export type CheckedProposal = { kind: ProposalKind; quote: string; payload: Record<string, unknown> };
 
-/** Lower-case, punctuation to spaces, whitespace collapsed. Same function on both sides. */
+/**
+ * Lower-case, accents dropped (ş→s, ö→o…; ı, İ and I all become i), punctuation
+ * to spaces, whitespace collapsed. The same function runs on both sides, so a
+ * quote copied with or without Turkish accents still matches its transcript.
+ */
 export function normaliseForQuote(text: string): string {
   return text
-    .normalize("NFKC")
-    .toLocaleLowerCase("tr-TR")
+    .replace(/[İIı]/g, "i")
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
     .replace(/[\p{P}\p{S}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();

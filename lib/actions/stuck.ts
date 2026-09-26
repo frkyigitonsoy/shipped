@@ -12,6 +12,7 @@ import { dbFailure } from "@/lib/db-errors";
 import { refreshAll } from "@/lib/refresh";
 import { timerNotification } from "@/lib/schedule";
 import { firstIssue, formToObject, stuckIdSchema, stuckStartSchema } from "@/lib/schemas";
+import type { Json } from "@/lib/supabase/database.types";
 import { findViewer } from "@/lib/viewer";
 import { fail, ok, type ActionResult, type FormState } from "./result";
 
@@ -28,9 +29,27 @@ export async function startStuck(
   if (!parsed.success) return fail(firstIssue(parsed.error));
 
   const startedAt = viewer.now;
+  let options: Json | null = null;
+  if (parsed.data.ai_options) {
+    try {
+      const list = JSON.parse(parsed.data.ai_options);
+      if (Array.isArray(list) && list.every((o) => typeof o === "string")) options = list.slice(0, 3);
+    } catch {
+      /* not JSON: keep null */
+    }
+  }
   const { data: event, error } = await viewer.supabase
     .from("stuck_events")
-    .insert({ user_id: viewer.userId, feeling: parsed.data.feeling, tiny_step: parsed.data.tiny_step, started_at: startedAt.toISOString() })
+    .insert({
+      user_id: viewer.userId,
+      feeling: parsed.data.feeling,
+      tiny_step: parsed.data.tiny_step,
+      started_at: startedAt.toISOString(),
+      item_id: parsed.data.item_id ?? null,
+      ai_message: parsed.data.ai_message ?? null,
+      ai_options: options,
+      chosen_option: options ? (parsed.data.chosen_option ?? null) : null,
+    })
     .select("id")
     .single();
   if (error) return dbFailure("startStuck", error);

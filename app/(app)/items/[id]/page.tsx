@@ -5,12 +5,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ProceedPanel, SplitItem } from "@/components/ItemCoach";
 import { StepList } from "@/components/StepList";
+import type { ProceedDraft } from "@/lib/actions/coach";
 import { isPastGate } from "@/lib/rules";
 import { daysBetween, formatInstant, formatLocalDate, localDate } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 
 export const metadata: Metadata = { title: "Item" };
+// "How should I proceed?" may take up to 45 seconds (v2 §5).
+export const maxDuration = 60;
 
 const STATUS_LABEL = { live: "Live", parked: "Parked", retired: "Retired", done: "Done" } as const;
 
@@ -20,14 +24,24 @@ export default async function ItemPage({ params }: PageProps<"/items/[id]">) {
   const viewer = await getViewer();
   const { supabase, tz, now, today } = viewer;
 
-  const [{ data: item }, { data: steps }] = await Promise.all([
+  const [{ data: item }, { data: steps }, { data: draftRow }] = await Promise.all([
     supabase
       .from("items")
       .select("id, track_id, status, title, why, gates, cycle_ends_on, park_reason, review_on, lesson, tracks(name, runs_bets)")
       .eq("id", id)
       .maybeSingle(),
     supabase.from("steps").select("id, text, done_at, source, position").eq("item_id", id).order("position").order("created_at"),
+    supabase
+      .from("ai_drafts")
+      .select("id, content, created_at")
+      .eq("kind", "proceed")
+      .eq("ref_id", id)
+      .is("dismissed_at", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
+  const draft = draftRow ? ({ ...(draftRow.content as object), id: draftRow.id, created_at: draftRow.created_at } as ProceedDraft) : null;
   if (!item) notFound();
 
   const runsBets = item.tracks?.runs_bets ?? false;
@@ -69,6 +83,13 @@ export default async function ItemPage({ params }: PageProps<"/items/[id]">) {
         <h2 className="mb-3 text-[15px] font-semibold">Steps</h2>
         <StepList itemId={item.id} steps={steps ?? []} planDefaults={planDefaults} today={today} />
       </section>
+
+      {item.status === "live" || item.status === "parked" ? (
+        <section aria-label="Help" className="flex flex-col gap-3 border-t border-rule pb-8 pt-4">
+          <SplitItem itemId={item.id} />
+          <ProceedPanel itemId={item.id} initial={draft} planDefaults={planDefaults} today={today} />
+        </section>
+      ) : null}
     </>
   );
 }

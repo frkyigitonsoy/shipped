@@ -4,7 +4,9 @@
  *   - AddPlanButton: the "If …, then I …" form in a sheet.
  *   - PlanRowActions: "Start 10 minutes" and "Done" for one plan.
  */
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
+import { checkPlanWording } from "@/lib/actions/coach";
+import type { PlanAdvice } from "@/lib/coach/checks";
 import { useRouter } from "next/navigation";
 import { createPlan, markPlanDone, startPlanTimer, updatePlan } from "@/lib/actions/plans";
 import { PLAN_ACTION_HINT } from "@/lib/rules";
@@ -65,6 +67,75 @@ function PlanFields({ defaults, items, today }: { defaults: PlanDefaults; items:
   );
 }
 
+/** How long the plan check may take before the plan simply saves (it never blocks). */
+const PLAN_CHECK_WAIT_MS = 6_000;
+
+/**
+ * The plan check (v2 §7.4), wired into the plan forms: on save, the wording is
+ * checked first; a vague action gets one suggestion with "Use suggestion" /
+ * "Keep mine". No answer, AI off, or slow: the plan saves as written.
+ */
+function usePlanCheck() {
+  const [advice, setAdvice] = useState<Extract<PlanAdvice, { ok: false }> | null>(null);
+  const [checking, setChecking] = useState(false);
+  const skipNext = useRef(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  const beforeSubmit = async (form: HTMLFormElement) => {
+    formRef.current = form;
+    if (skipNext.current) {
+      skipNext.current = false;
+      return true;
+    }
+    const data = new FormData(form);
+    setChecking(true);
+    const timeout = new Promise<PlanAdvice>((resolve) => window.setTimeout(() => resolve({ ok: true }), PLAN_CHECK_WAIT_MS));
+    const answer = await Promise.race([
+      checkPlanWording({ action: String(data.get("action") ?? ""), when: `${data.get("date")} ${data.get("time")}`, place: String(data.get("trigger_place") ?? "") || null }).catch(
+        (): PlanAdvice => ({ ok: true }),
+      ),
+      timeout,
+    ]);
+    setChecking(false);
+    if (answer.ok) return true;
+    setAdvice(answer);
+    return false;
+  };
+
+  const resubmit = (suggestion?: string) => {
+    const form = formRef.current;
+    if (!form) return;
+    if (suggestion) {
+      const field = form.querySelector<HTMLTextAreaElement>('textarea[name="action"]');
+      if (field) field.value = suggestion;
+    }
+    setAdvice(null);
+    skipNext.current = true;
+    form.requestSubmit();
+  };
+
+  const panel = advice ? (
+    <div className="flex flex-col gap-2 rounded-lg border border-rule bg-paper-2 px-4 py-3" role="status">
+      <p className="text-[15px]">{advice.issue}</p>
+      <p className="text-[15px] text-ink-2">Suggestion: “{advice.suggestion}”</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Button className="min-h-10 text-sm" onClick={() => resubmit(advice.suggestion)}>
+          Use suggestion
+        </Button>
+        <Button variant="secondary" className="min-h-10 text-sm" onClick={() => resubmit()}>
+          Keep mine
+        </Button>
+      </div>
+    </div>
+  ) : checking ? (
+    <p className="text-sm text-ink-3" role="status">
+      Checking the wording…
+    </p>
+  ) : null;
+
+  return { beforeSubmit, panel };
+}
+
 export function AddPlanButton({
   defaults,
   items,
@@ -81,14 +152,16 @@ export function AddPlanButton({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const check = usePlanCheck();
   return (
     <>
       <Button variant={variant} className={className ?? (variant === "quiet" ? "min-h-10 px-0 text-sm" : "w-full")} onClick={() => setOpen(true)}>
         {label}
       </Button>
       <Sheet open={open} onClose={() => setOpen(false)} title="New if-then plan">
-        <ActionForm action={createPlan} onSuccess={() => setOpen(false)} actions={<SubmitButton>Save plan</SubmitButton>}>
+        <ActionForm action={createPlan} onSuccess={() => setOpen(false)} beforeSubmit={check.beforeSubmit} actions={<SubmitButton>Save plan</SubmitButton>}>
           <PlanFields defaults={defaults} items={items} today={today} />
+          {check.panel}
         </ActionForm>
       </Sheet>
     </>
@@ -98,6 +171,7 @@ export function AddPlanButton({
 export function EditPlanButton({ defaults, items, today }: { defaults: PlanDefaults; items: ItemOption[]; today: LocalDate }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const check = usePlanCheck();
   return (
     <>
       <Button variant="quiet" className="min-h-10 px-0 text-sm" onClick={() => setOpen(true)}>
@@ -111,9 +185,11 @@ export function EditPlanButton({ defaults, items, today }: { defaults: PlanDefau
             setOpen(false);
             setNote(reminderMoved ? "Saved. The reminder moved with it." : "Saved. Its reminder had already gone out, so no new one.");
           }}
+          beforeSubmit={check.beforeSubmit}
           actions={<SubmitButton>Save changes</SubmitButton>}
         >
           <PlanFields defaults={defaults} items={items} today={today} />
+          {check.panel}
         </ActionForm>
       </Sheet>
     </>
