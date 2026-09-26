@@ -10,58 +10,13 @@
  */
 import { dbFailure } from "@/lib/db-errors";
 import { refreshAll } from "@/lib/refresh";
-import {
-  ARCHIVE_PARK_REASON,
-  checkArchive,
-  checkBetGates,
-  checkTrackCap,
-  checkTrackName,
-  cycleEndsOn,
-  defaultReviewOn,
-  isPastGate,
-} from "@/lib/rules";
+import { checkBetGates, checkTrackCap, checkTrackName, cycleEndsOn } from "@/lib/rules";
 import { archiveTrackSchema, editTrackSchema, firstIssue, formToObject, moveSchema, newTrackSchema, trackIdSchema } from "@/lib/schemas";
-import { loadTracks } from "@/lib/tracks";
-import { findViewer, type Viewer } from "@/lib/viewer";
-import { fail, ok, type ActionResult, type FormState } from "./result";
+import { archiveTrackCore, createTrackCore, loadTracks } from "@/lib/tracks";
+import { findViewer } from "@/lib/viewer";
+import { fail, ok, type FormState } from "./result";
 
 const NOT_LOGGED_IN = "You've been logged out. Log in again and retry.";
-
-/**
- * Archive one track: its live item is parked first ("track archived", review
- * in 30 days), because nothing may stay live in an archived track. A bet at its
- * gate must get its gate review first, as everywhere else.
- */
-async function archive(viewer: Viewer, id: string, reason: string): Promise<ActionResult<null>> {
-  const rule = checkArchive(reason);
-  if (!rule.ok) return rule;
-
-  const { data: track } = await viewer.supabase.from("tracks").select("id, name, status, runs_bets").eq("id", id).maybeSingle();
-  if (!track) return fail("That track doesn't exist.");
-  if (track.status === "archived") return ok(null);
-
-  const { data: live } = await viewer.supabase
-    .from("items")
-    .select("id, track_id, status, title, cycle_ends_on")
-    .eq("track_id", id)
-    .eq("status", "live")
-    .maybeSingle();
-  if (live && isPastGate({ ...live, runs_bets: track.runs_bets }, viewer.today)) {
-    return fail(`"${live.title}" reached its six-week gate. Do the gate review first, then archive the track.`);
-  }
-  if (live) {
-    const { error } = await viewer.supabase
-      .from("items")
-      .update({ status: "parked", park_reason: ARCHIVE_PARK_REASON, review_on: defaultReviewOn(viewer.today) })
-      .eq("id", live.id)
-      .eq("status", "live");
-    if (error) return dbFailure("archiveTrack: park", error);
-  }
-
-  const { error } = await viewer.supabase.from("tracks").update({ status: "archived", archive_reason: reason.trim() }).eq("id", id);
-  if (error) return dbFailure("archiveTrack", error);
-  return ok(null);
-}
 
 export async function createTrack(_prev: FormState<{ id: string }>, form: FormData): Promise<FormState<{ id: string }>> {
   const viewer = await findViewer();
@@ -69,36 +24,9 @@ export async function createTrack(_prev: FormState<{ id: string }>, form: FormDa
 
   const parsed = newTrackSchema.safeParse(formToObject(form));
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const input = parsed.data;
-
-  // Full? The picker lets you archive one in the same step.
-  if (input.archive_id) {
-    const archived = await archive(viewer, input.archive_id, input.archive_reason ?? "");
-    if (!archived.ok) return archived;
-  }
-
-  const tracks = await loadTracks(viewer);
-  const active = tracks.filter((t) => t.status === "active");
-  const cap = checkTrackCap(active.length, viewer.settings.max_active_tracks);
-  if (!cap.ok) return cap;
-  const name = checkTrackName(input.name, active);
-  if (!name.ok) return name;
-
-  const position = Math.max(-1, ...active.map((t) => t.position)) + 1;
-  const { data, error } = await viewer.supabase
-    .from("tracks")
-    .insert({
-      user_id: viewer.userId,
-      name: input.name,
-      description: input.description ?? null,
-      runs_bets: input.runs_bets,
-      position,
-    })
-    .select("id")
-    .single();
-  if (error) return dbFailure("createTrack", error);
-  refreshAll();
-  return ok({ id: data.id });
+  const result = await createTrackCore(viewer, parsed.data);
+  if (result.ok) refreshAll();
+  return result;
 }
 
 export async function updateTrack(_prev: FormState, form: FormData): Promise<FormState> {
@@ -152,7 +80,7 @@ export async function archiveTrack(_prev: FormState, form: FormData): Promise<Fo
 
   const parsed = archiveTrackSchema.safeParse(formToObject(form));
   if (!parsed.success) return fail(firstIssue(parsed.error));
-  const result = await archive(viewer, parsed.data.id, parsed.data.archive_reason);
+  const result = await archiveTrackCore(viewer, parsed.data.id, parsed.data.archive_reason);
   if (result.ok) refreshAll();
   return result;
 }

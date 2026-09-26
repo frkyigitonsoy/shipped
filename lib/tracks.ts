@@ -5,7 +5,12 @@
  * never callable from the browser.
  */
 import "server-only";
+import type { z } from "zod";
+import { dbFailure } from "@/lib/db-errors";
+import { ARCHIVE_PARK_REASON, checkArchive, checkTrackCap, checkTrackName, defaultReviewOn, isPastGate } from "@/lib/rules";
+import type { newTrackSchema } from "@/lib/schemas";
 import type { Viewer } from "@/lib/viewer";
+import { fail, ok, type ActionResult } from "@/lib/actions/result";
 
 export type TrackRow = {
   id: string;
@@ -55,3 +60,76 @@ export async function loadNextSteps(viewer: Pick<Viewer, "supabase">, itemIds: s
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Writes shared by the Tracks screen (lib/actions/tracks.ts) and by accepting
+// a capture's suggest_track proposal (one path for writes).
+// ---------------------------------------------------------------------------
+
+/**
+ * Archive one track: its live item is parked first ("track archived", review
+ * in 30 days), because nothing may stay live in an archived track. A bet at its
+ * gate must get its gate review first, as everywhere else.
+ */
+export async function archiveTrackCore(viewer: Viewer, id: string, reason: string): Promise<ActionResult<null>> {
+  const rule = checkArchive(reason);
+  if (!rule.ok) return rule;
+
+  const { data: track } = await viewer.supabase.from("tracks").select("id, name, status, runs_bets").eq("id", id).maybeSingle();
+  if (!track) return fail("That track doesn't exist.");
+  if (track.status === "archived") return ok(null);
+
+  const { data: live } = await viewer.supabase
+    .from("items")
+    .select("id, track_id, status, title, cycle_ends_on")
+    .eq("track_id", id)
+    .eq("status", "live")
+    .maybeSingle();
+  if (live && isPastGate({ ...live, runs_bets: track.runs_bets }, viewer.today)) {
+    return fail(`"${live.title}" reached its six-week gate. Do the gate review first, then archive the track.`);
+  }
+  if (live) {
+    const { error } = await viewer.supabase
+      .from("items")
+      .update({ status: "parked", park_reason: ARCHIVE_PARK_REASON, review_on: defaultReviewOn(viewer.today) })
+      .eq("id", live.id)
+      .eq("status", "live");
+    if (error) return dbFailure("archiveTrack: park", error);
+  }
+
+  const { error } = await viewer.supabase.from("tracks").update({ status: "archived", archive_reason: reason.trim() }).eq("id", id);
+  if (error) return dbFailure("archiveTrack", error);
+  return ok(null);
+}
+
+/** Add a track (up to the cap; the picker may archive one in the same step). */
+export async function createTrackCore(viewer: Viewer, input: z.infer<typeof newTrackSchema>): Promise<ActionResult<{ id: string }>> {
+  // Full? The picker lets you archive one in the same step.
+  if (input.archive_id) {
+    const archived = await archiveTrackCore(viewer, input.archive_id, input.archive_reason ?? "");
+    if (!archived.ok) return archived;
+  }
+
+  const tracks = await loadTracks(viewer);
+  const active = tracks.filter((t) => t.status === "active");
+  const cap = checkTrackCap(active.length, viewer.settings.max_active_tracks);
+  if (!cap.ok) return cap;
+  const name = checkTrackName(input.name, active);
+  if (!name.ok) return name;
+
+  const position = Math.max(-1, ...active.map((t) => t.position)) + 1;
+  const { data, error } = await viewer.supabase
+    .from("tracks")
+    .insert({
+      user_id: viewer.userId,
+      name: input.name,
+      description: input.description ?? null,
+      runs_bets: input.runs_bets,
+      position,
+    })
+    .select("id")
+    .single();
+  if (error) return dbFailure("createTrack", error);
+  return ok({ id: data.id });
+}
+

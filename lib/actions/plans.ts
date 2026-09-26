@@ -10,7 +10,7 @@
 import { timerNotification } from "@/lib/schedule";
 import { firstIssue, formToObject, planEditSchema, planIdSchema, planSchema } from "@/lib/schemas";
 import { dbFailure } from "@/lib/db-errors";
-import { changePlan, insertPlan } from "@/lib/plans";
+import { changePlan, insertPlan, markPlanDoneCore } from "@/lib/plans";
 import { refreshAll } from "@/lib/refresh";
 import { findViewer } from "@/lib/viewer";
 import { fail, ok, type ActionResult, type FormState } from "./result";
@@ -52,14 +52,9 @@ export async function markPlanDone(_prev: FormState, form: FormData): Promise<Fo
 
   // done_at is only set once (the first time). If its reminder hasn't fired
   // yet, the scheduler sees done_at and skips it.
-  const { error } = await viewer.supabase
-    .from("plans")
-    .update({ done_at: viewer.now.toISOString() })
-    .eq("id", parsed.data.id)
-    .is("done_at", null);
-  if (error) return dbFailure("markPlanDone", error);
-  refreshAll();
-  return ok(null);
+  const result = await markPlanDoneCore(viewer, parsed.data.id);
+  if (result.ok) refreshAll();
+  return result;
 }
 
 /**

@@ -43,6 +43,9 @@ export const runtime = "nodejs"; // web-push needs Node's crypto (not the Edge r
 export const maxDuration = 60; // seconds; a normal tick takes well under one
 export const dynamic = "force-dynamic"; // never cache: every call must do the work
 
+/** Pending capture proposals expire after this long (v2 §6.4). */
+const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** At most this many notifications per tick; the rest wait for the next minute. */
 const BATCH_SIZE = 50;
 
@@ -291,6 +294,16 @@ export async function POST(request: Request): Promise<Response> {
         console.error(`[tick] partner email failed for user ${s.user_id}:`, err);
       }
     }
+
+    // -------------------------------------------------------------------------
+    // Step 5: capture suggestions nobody answered for 7 days quietly expire.
+    // -------------------------------------------------------------------------
+    const { error: expErr } = await db
+      .from("proposals")
+      .update({ status: "expired", resolved_at: now.toISOString() })
+      .eq("status", "pending")
+      .lt("created_at", new Date(now.getTime() - PROPOSAL_TTL_MS).toISOString());
+    if (expErr) console.error("[tick] expiring proposals failed:", expErr.message);
   } catch (err) {
     // A database error mid-tick. Anything claimed but not sent stays marked
     // sent (at most once, ADR 0008); the next tick carries on as normal.

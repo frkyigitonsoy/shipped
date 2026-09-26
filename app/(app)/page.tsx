@@ -5,6 +5,7 @@
  *   - banners only when something needs you,
  *   - your tracks (up to your limit): the live item, its next step, "Start block",
  *   - today's if-then plans, in time order,
+ *   - capture suggestions still waiting, as one plain line (no badge),
  *   - and, always within thumb's reach, "I'm stuck".
  */
 import Link from "next/link";
@@ -21,7 +22,7 @@ export default async function TodayPage() {
   const { supabase, settings, tz, now, today } = viewer;
 
   const { start, end } = dayBounds(today, tz);
-  const [tracks, { count }, { data: items }, { count: loggedToday }, { data: plans }, { data: thisWeeksReview }, { data: blocks }] =
+  const [tracks, { count }, { data: items }, { count: loggedToday }, { data: plans }, { data: thisWeeksReview }, { data: blocks }, { data: pending }] =
     await Promise.all([
       loadActiveTracks(viewer),
       // head: true = "only count, don't send the rows".
@@ -38,6 +39,8 @@ export default async function TodayPage() {
       supabase.from("reviews").select("completed_at").eq("week_start", reviewWeekOf(today)).maybeSingle(),
       // Today's blocks (the ramp counts completed ones) and any still running.
       supabase.from("blocks").select("id, started_at, planned_minutes, ended_at, completed").gte("started_at", start).lt("started_at", end),
+      // Capture suggestions still waiting for a yes or no (oldest capture first).
+      supabase.from("proposals").select("capture_id, created_at").eq("status", "pending").order("created_at"),
     ]);
   const shipped = count ?? 0;
   const betsById = new Map(tracks.map((t) => [t.id, t.runs_bets]));
@@ -157,6 +160,14 @@ export default async function TodayPage() {
           );
         })}
       </section>
+
+      {(pending ?? []).length > 0 ? (
+        <p className="pt-6 text-[15px]">
+          <Link href={`/capture/${pending![0]!.capture_id}`} className="inline-flex min-h-11 items-center text-ink-2 underline underline-offset-4">
+            {pending!.length === 1 ? "1 suggestion waiting" : `${pending!.length} suggestions waiting`}
+          </Link>
+        </p>
+      ) : null}
 
       <section aria-label="Today's plans" className="pt-8">
         <h2 className="mb-3 text-[15px] font-semibold">Today&apos;s plans</h2>

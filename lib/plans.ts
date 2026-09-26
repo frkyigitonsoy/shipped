@@ -69,6 +69,15 @@ export async function insertPlan(viewer: Viewer, input: PlanInput): Promise<Acti
   return ok({ id: plan.id });
 }
 
+/** Mark a plan done (once). If its reminder hasn't fired, the scheduler skips it. */
+export async function markPlanDoneCore(viewer: Viewer, id: string): Promise<ActionResult<null>> {
+  const { data: plan } = await viewer.supabase.from("plans").select("id").eq("id", id).maybeSingle();
+  if (!plan) return fail("That plan doesn't exist.");
+  const { error } = await viewer.supabase.from("plans").update({ done_at: viewer.now.toISOString() }).eq("id", id).is("done_at", null);
+  if (error) return dbFailure("markPlanDone", error);
+  return ok(null);
+}
+
 /** Change a plan, and move its reminder if it hasn't gone out yet. */
 export async function changePlan(viewer: Viewer, id: string, input: PlanInput): Promise<ActionResult<{ reminderMoved: boolean }>> {
   const checked = checkPlanInput(viewer, input);

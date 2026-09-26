@@ -74,6 +74,21 @@ export const ENV_VARS = {
     what: "the sender of the partner email",
     where: "'Shipped <onboarding@resend.dev>' for testing, or an address on a domain verified in Resend",
   },
+  ANTHROPIC_API_KEY: {
+    tier: "feature",
+    what: "the Anthropic key for every AI feature (capture parsing, coaching, the review copilot, notification wording)",
+    where: "console.anthropic.com -> API Keys (a personal key in a single workspace; no workspace header needed)",
+  },
+  OPENAI_API_KEY: {
+    tier: "feature",
+    what: "the OpenAI key, used only for speech-to-text",
+    where: "platform.openai.com -> API keys",
+  },
+  MAX_AI_USD_PER_DAY: {
+    tier: "feature",
+    what: "the daily ceiling for all AI and speech-to-text spend, in US dollars",
+    where: "a number, e.g. 1.00 (the default when unset)",
+  },
 } satisfies Record<string, VarInfo>;
 
 export type EnvName = keyof typeof ENV_VARS;
@@ -93,6 +108,9 @@ const schema = z.object({
   VAPID_SUBJECT: optional(z.string().regex(/^(mailto:|https:\/\/)/, "must start with mailto: or https://")),
   RESEND_API_KEY: optional(z.string().min(10)),
   EMAIL_FROM: optional(z.string().min(3)),
+  ANTHROPIC_API_KEY: optional(z.string().min(20)),
+  OPENAI_API_KEY: optional(z.string().min(20)),
+  MAX_AI_USD_PER_DAY: optional(z.coerce.number().nonnegative("must be 0 or more")),
 });
 
 export type Env = z.infer<typeof schema>;

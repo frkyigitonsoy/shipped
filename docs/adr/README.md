@@ -30,3 +30,5 @@ ADRs are never deleted. If a decision changes, write a new ADR that "supersedes"
 | [0014](0014-data-model-additions.md) | Additions to the spec's data model | Accepted |
 | [0015](0015-tracks-as-data.md) | Tracks become rows, not a fixed list | Accepted |
 | [0016](0016-steps-blocks-ramp.md) | Steps, focused blocks and the ramp | Accepted |
+| [0017](0017-ai-proposals-one-write-path.md) | AI proposes, the owner decides, and one path writes | Accepted |
+| [0018](0018-voice-capture-no-audio-kept.md) | Voice capture, transcribed in memory, never stored | Accepted |

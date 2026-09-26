@@ -67,13 +67,13 @@ describe("the service-role key stays in the scheduler (spec rule 8, ADR 0005)", 
 describe("secrets never get a NEXT_PUBLIC_ name (spec §8)", () => {
   it("no secret is exposed to the browser bundle", () => {
     const leaks = files.filter((f) =>
-      /NEXT_PUBLIC_(SUPABASE_SERVICE|SERVICE_ROLE|TICK|VAPID_PRIVATE|RESEND)/.test(f.text),
+      /NEXT_PUBLIC_(SUPABASE_SERVICE|SERVICE_ROLE|TICK|VAPID_PRIVATE|RESEND|ANTHROPIC|OPENAI)/.test(f.text),
     );
     expect(leaks.map((f) => f.path)).toEqual([]);
   });
 
   it("client components don't import server-only modules", () => {
-    const serverOnly = /from\s+["']@\/lib\/(env|push|email|supabase\/server|supabase\/service)["']/;
+    const serverOnly = /from\s+["']@\/lib\/(env|push|email|supabase\/server|supabase\/service|ai\/[a-z/-]+)["']/;
     const offenders = files
       .filter((f) => /^\s*["']use client["']/m.test(f.text) && serverOnly.test(f.text))
       .map((f) => f.path);

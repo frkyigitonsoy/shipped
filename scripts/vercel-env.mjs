@@ -28,6 +28,9 @@ const NAMES = [
   "RESEND_API_KEY",
   "EMAIL_FROM",
   "NEXT_PUBLIC_APP_URL",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "MAX_AI_USD_PER_DAY",
 ];
 
 const local = Object.fromEntries(

@@ -43,7 +43,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 6: Environment variables
 **Look at:** `lib/env.ts` and `instrumentation.ts`.
-**Start at:** `lib/env.ts:146` (`requireEnv`), `lib/env.ts:172` (`checkEnvAtBoot`)
+**Start at:** `lib/env.ts:164` (`requireEnv`), `lib/env.ts:190` (`checkEnvAtBoot`)
 **What it does:** checks every setting when the server starts, and names anything missing along with where to get it.
 **Why this way:** a clear message at boot beats a confusing crash on the first request. "Feature" variables only warn, so the app runs while you set things up.
 **Question:** why does `lib/supabase/client.ts` read `process.env.NEXT_PUBLIC_SUPABASE_URL` directly instead of importing `publicEnv` from `lib/env.ts`?
@@ -85,7 +85,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 12: The three-layer rule, the middle layer
 **Look at:** `lib/actions/items.ts`, especially `makeRoom()` and `makeItemLive()`. Then ADR 0006.
-**Start at:** `lib/actions/items.ts:120` (`makeRoom`), `lib/actions/items.ts:200` (`makeItemLive`)
+**Start at:** `lib/items.ts:102` (`makeRoom`), `lib/actions/items.ts:52` (`makeItemLive`)
 **What it does:** before a new item goes live, the item currently live in that track is demoted first (parked, retired or marked done, whichever you chose in the dialog), and only then is the new item made live. The demotion is checked against `lib/rules.ts` (`checkDemotion`) before anything is written.
 **Why this way:** demote first, then promote, so there's never a moment with two live items. And if a race slips through anyway, the database's index answers `23505`, which `dbFailure` turns into a sentence.
 **Question:** the current item is demoted and then the promotion fails (network drop). What state is the track in, and why is that acceptable?
@@ -120,7 +120,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 17: The heart: `/api/tick`
 **Look at:** `app/api/tick/route.ts`, top to bottom. Then `claim_due_notifications` in the migration. Then ADRs 0007 and 0008.
-**Start at:** `app/api/tick/route.ts:62` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
+**Start at:** `app/api/tick/route.ts:65` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
 **What it does:** every minute: authenticate the caller, materialise, claim, skip what's stale or obsolete, send, record, log one JSON line.
 **Why this way:** each step is safe to repeat, so pg_cron can call it as often as it likes, and you can `curl` it by hand. It's the only file that uses the service-role key (spec rule 8).
 **Question:** a tick claims 10 notifications and then crashes before sending any. What happens to those 10, and why is that the intended behaviour?
@@ -148,7 +148,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 21: The weekly review and the gate review
 **Look at:** `app/(app)/review/page.tsx` + `lib/actions/review.ts`, then `app/(app)/tracks/[id]/gate/` + `decideGate` in `lib/actions/items.ts`.
-**Start at:** `lib/actions/review.ts:54` (`saveReviewStep`), `lib/actions/items.ts:269` (`decideGate`)
+**Start at:** `lib/actions/review.ts:54` (`saveReviewStep`), `lib/actions/items.ts:127` (`decideGate`)
 **What it does:** six steps, one per screen, saved as you go (one row per week). Step 4 (WOOP) creates real plans with reminders. The gate review ends a 6-week bet: continue (a new cycle) or kill (retire with a lesson).
 **Why this way:** the URL carries the week and step (`/review?week=…&step=3`), so every step has its own address and the browser's back button works. Back is a plain link (unsaved typing is kept as a draft); Next submits the step, and `saveReviewStep` saves it and redirects to the next step. Re-saving step 4 edits its plans instead of adding more.
 **Question:** step 5 puts the item buttons *outside* the step's `<form>`. Why?
