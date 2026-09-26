@@ -33,3 +33,4 @@ ADRs are never deleted. If a decision changes, write a new ADR that "supersedes"
 | [0017](0017-ai-proposals-one-write-path.md) | AI proposes, the owner decides, and one path writes | Accepted |
 | [0018](0018-voice-capture-no-audio-kept.md) | Voice capture, transcribed in memory, never stored | Accepted |
 | [0019](0019-coaching-guardrails.md) | Coaching that suggests, with a distress guard | Accepted |
+| [0020](0020-review-copilot-facts-from-code.md) | The review copilot: facts from code, words from the model | Accepted |

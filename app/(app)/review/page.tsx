@@ -6,6 +6,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { Woop } from "@/lib/actions/review";
+import type { ReviewDraft } from "@/lib/actions/reviewCopilot";
+import { patternsAllowed, SUFFICIENCY_MESSAGE } from "@/lib/review/copilot";
+import { loadWeekStats } from "@/lib/review/stats";
+import { rampFor } from "@/lib/ramp";
 import { isPastGate, liveItemIn } from "@/lib/rules";
 import { loadActiveTracks } from "@/lib/tracks";
 import { planSentence } from "@/lib/schedule";
@@ -13,14 +17,30 @@ import { addDays, formatLocalDate, localDate, localTime, reviewWeekOf } from "@/
 import { getViewer } from "@/lib/viewer";
 import { Field, Input, Textarea, buttonStyles } from "@/components/ui";
 import { LiveItemActions, ParkedItemActions } from "../tracks/ItemControls";
+import { DraftPanel } from "./DraftPanel";
 import { ReviewStepForm } from "./ReviewStepForm";
 
 export const metadata: Metadata = { title: "Weekly review" };
+// The copilot draft (SMART) may take up to 45 seconds (v2 §5).
+export const maxDuration = 60;
 
-const STEPS = ["Last week's priority", "Shipped this week", "Evidence", "WOOP per track", "Decisions", "Finish"] as const;
+const STEPS = ["Last week's priority", "Shipped this week", "Evidence", "WOOP per track", "Decisions", "The ramp", "Finish"] as const;
+
+/** The numbers shown at the top of the review (and when there's too little data for patterns). */
+const HEADLINE_KEYS = [
+  "blocks.completed.total",
+  "blocks.floor_hit_weekdays",
+  "steps.completed",
+  "log.entries",
+  "plans.scheduled",
+  "plans.completed",
+  "stuck.total",
+  "items.created",
+];
 
 export default async function ReviewPage({ searchParams }: PageProps<"/review">) {
-  const { supabase, settings, tz, today } = await getViewer();
+  const viewer = await getViewer();
+  const { supabase, settings, tz, today } = viewer;
   const params = await searchParams;
 
   // Which week this review is about: a Sunday review covers the week ending
@@ -37,6 +57,20 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
     supabase.from("reviews").select("woop, completed_at").eq("week_start", addDays(week, -7)).maybeSingle(),
   ]);
   const woop = (review?.woop as Woop | null) ?? {};
+
+  // The copilot's latest draft for this week, if not discarded.
+  const { data: draftRow } = review
+    ? await supabase
+        .from("ai_drafts")
+        .select("id, content")
+        .eq("kind", "review")
+        .eq("ref_id", review.id)
+        .is("dismissed_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    : { data: null };
+  const draft = draftRow ? ({ ...(draftRow.content as object), id: draftRow.id } as ReviewDraft) : null;
 
   // Finished (or just finished): a calm summary instead of the wizard.
   if (params.done === "1" || (review?.completed_at && !params.step)) {
@@ -68,6 +102,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
     return (
       <>
         {header}
+        <DraftPanelFor week={week} viewer={viewer} draft={draft && "summary" in draft ? draft : null} />
         <ReviewStepForm week={week} step={1} backHref={null}>
           {plans && plans.length > 0 ? (
             <ul className="flex flex-col gap-2">
@@ -261,17 +296,94 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
     );
   }
 
-  // --- Step 6: finish -------------------------------------------------------------------------
+  // --- Step 6: the ramp (v2 §8.3) ------------------------------------------------------------
+  if (step === 6) {
+    const stats = await loadWeekStats(supabase, { userId: viewer.userId, tz, rampLevel: settings.ramp_level, today }, week);
+    const { level, floor, target } = rampFor(settings.ramp_level);
+    const chosen = review?.ramp_decision ?? (stats.ramp.eligible ? null : "stay");
+    return (
+      <>
+        {header}
+        <ReviewStepForm week={week} step={6} backHref={href(5)}>
+          <p className="text-ink-2">
+            Level {level}: floor {floor}, target {target} blocks a weekday. Weekends never count.
+          </p>
+          <ul className="flex flex-col divide-y divide-rule border-y border-rule">
+            {stats.days
+              .filter((d) => d.weekday)
+              .map((d) => (
+                <li key={d.date} className="flex items-center justify-between py-2 text-[15px]">
+                  <span>{formatLocalDate(d.date, "EEE d MMM")}</span>
+                  <span className="tabular text-ink-2">
+                    {d.completed} {d.completed === 1 ? "block" : "blocks"}
+                    {d.hit ? <span className="ml-1.5 text-calm">✓</span> : null}
+                  </span>
+                </li>
+              ))}
+          </ul>
+          <p className="text-[15px]">
+            {stats.ramp.nextLevel === null
+              ? "You're at the top level."
+              : stats.ramp.eligible
+                ? `The floor was hit on ${stats.ramp.hits} of the last 5 weekdays. Level ${stats.ramp.nextLevel} is open to you, if you want it.`
+                : "Stay here for now, or level up if it feels right. Your call."}
+          </p>
+          <fieldset className="grid grid-cols-2 gap-2">
+            <legend className="sr-only">Level up or stay</legend>
+            {stats.ramp.nextLevel !== null ? (
+              <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule text-[15px] has-[:checked]:border-ink-2 has-[:checked]:bg-paper-2 has-[:checked]:font-medium">
+                <input type="radio" name="ramp_decision" value="level_up" defaultChecked={chosen === "level_up"} required className="sr-only" />
+                Level up
+              </label>
+            ) : null}
+            <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule text-[15px] has-[:checked]:border-ink-2 has-[:checked]:bg-paper-2 has-[:checked]:font-medium">
+              <input type="radio" name="ramp_decision" value="stay" defaultChecked={chosen === "stay"} required className="sr-only" />
+              Stay
+            </label>
+          </fieldset>
+        </ReviewStepForm>
+      </>
+    );
+  }
+
+  // --- Step 7: finish, with the partner email ------------------------------------------------
+  const emailDraft = draft?.partner_email_final ?? (draft && "partner_email" in draft ? draft.partner_email : "") ?? "";
   return (
     <>
       {header}
-      <ReviewStepForm week={week} step={6} backHref={href(5)} nextLabel="Finish the review">
-        <p className="text-ink-2">
-          That&apos;s the week. Finishing stamps it as done. Your accountability partner sees that on Sunday evening, along with what you
-          shipped and next week&apos;s plans.
-        </p>
+      <ReviewStepForm week={week} step={7} backHref={href(6)} nextLabel="Finish the review">
+        {settings.partner_email ? (
+          <Field
+            label={`Your email to ${settings.partner_name || "your partner"}`}
+            htmlFor="partner_email"
+            hint="Sent on Sunday evening once you finish. Leave it empty to send the standard summary."
+          >
+            <Textarea id="partner_email" name="partner_email" rows={8} defaultValue={emailDraft} />
+          </Field>
+        ) : (
+          <p className="text-ink-2">No accountability partner set (Settings), so no email goes out.</p>
+        )}
+        <p className="text-ink-2">That&apos;s the week. Finishing stamps it as done.</p>
       </ReviewStepForm>
     </>
+  );
+}
+
+async function DraftPanelFor({ week, viewer, draft }: { week: string; viewer: Awaited<ReturnType<typeof getViewer>>; draft: ReviewDraft | null }) {
+  const stats = await loadWeekStats(
+    viewer.supabase,
+    { userId: viewer.userId, tz: viewer.tz, rampLevel: viewer.settings.ramp_level, today: viewer.today },
+    week,
+  );
+  const facts = HEADLINE_KEYS.filter((k) => k in stats.keys).map((k) => ({ key: k, label: stats.labels[k]!, value: stats.keys[k]! }));
+  return (
+    <DraftPanel
+      week={week}
+      initial={draft}
+      facts={facts}
+      labels={stats.labels}
+      sufficiency={patternsAllowed(stats) ? null : SUFFICIENCY_MESSAGE}
+    />
   );
 }
 

@@ -6,7 +6,8 @@
  *   3. evidence: what changed your mind?
  *   4. WOOP per live track: wish, outcome, obstacle, plan -> creates if-then plans
  *   5. decisions: promote, park, retire
- *   6. done: completed_at is stamped
+ *   6. the ramp: level up or stay (v2 §8.3), saved to reviews and settings
+ *   7. finish: the partner email (the copilot's draft, edited) and completed_at
  *
  * Every step saves as you go (one row per user per week, reviews.week_start =
  * that Monday), so leaving halfway loses nothing. Re-opening continues it.
@@ -21,13 +22,13 @@ import { firstIssue, formToObject, localDateField, localTimeField, optionalText,
 import { addDays, reviewWeekOf, type LocalDate } from "@/lib/time";
 import { findViewer, type Viewer } from "@/lib/viewer";
 import type { Json } from "@/lib/supabase/database.types";
-import { fail, type FormState } from "./result";
+import { fail, ok, type FormState } from "./result";
 
 export type WoopEntry = { wish: string; outcome: string; obstacle: string; plan_id: string | null };
 /** Keyed by track id (v1 used "cash"/"build"/"signal"; 0003_v2.sql re-keyed old reviews). */
 export type Woop = Partial<Record<string, WoopEntry>>;
 
-const REVIEW_STEPS = 6;
+const REVIEW_STEPS = 7;
 
 /**
  * The week being reviewed: the week this review is about (see reviewWeekOf:
@@ -51,6 +52,39 @@ const woopTrackSchema = z.object({
   plan_action: requiredText("Write the plan's action: the exact first thing you'll do.", 300),
 });
 
+/**
+ * The partner email as the owner edited it, kept on this week's review draft
+ * (ai_drafts, kind "review"). The Sunday email uses it once the review is
+ * completed; empty means the standard summary (lib/partner-email.ts).
+ */
+async function savePartnerEmail(viewer: Viewer, week: string, text: string | null) {
+  const { data: review } = await viewer.supabase
+    .from("reviews")
+    .upsert({ user_id: viewer.userId, week_start: week }, { onConflict: "user_id,week_start" })
+    .select("id")
+    .single();
+  if (!review) return fail("Couldn't save the review. Try again.");
+  const { data: draft } = await viewer.supabase
+    .from("ai_drafts")
+    .select("id, content")
+    .eq("kind", "review")
+    .eq("ref_id", review.id)
+    .is("dismissed_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (draft) {
+    const content = { ...((draft.content as Record<string, Json> | null) ?? {}), partner_email_final: text };
+    const { error } = await viewer.supabase.from("ai_drafts").update({ content }).eq("id", draft.id);
+    return error ? dbFailure("savePartnerEmail", error) : ok(null);
+  }
+  if (!text) return ok(null);
+  const { error } = await viewer.supabase
+    .from("ai_drafts")
+    .insert({ user_id: viewer.userId, kind: "review", ref_id: review.id, content: { week_start: week, partner_email_final: text } });
+  return error ? dbFailure("savePartnerEmail", error) : ok(null);
+}
+
 export async function saveReviewStep(_prev: FormState, form: FormData): Promise<FormState> {
   const viewer = await findViewer();
   if (!viewer) return fail("You've been logged out. Log in again and retry. (Copy your text first.)");
@@ -63,7 +97,14 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
 
   // Load (or start) this week's review row.
   const { data: existing } = await viewer.supabase.from("reviews").select("id, woop").eq("week_start", week).maybeSingle();
-  type ReviewUpdate = { last_priority_note?: string; evidence?: string | null; woop?: Json; decisions?: string | null; completed_at?: string };
+  type ReviewUpdate = {
+    last_priority_note?: string;
+    evidence?: string | null;
+    woop?: Json;
+    decisions?: string | null;
+    ramp_decision?: "level_up" | "stay";
+    completed_at?: string;
+  };
 
   /** Write fields to this week's row, creating it on the first step saved. */
   const persist = async (update: ReviewUpdate) =>
@@ -136,6 +177,28 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
     if (!decisions.success) return fail(firstIssue(decisions.error));
     update = { decisions: decisions.data ?? null };
   } else if (step === 6) {
+    const decision = z.enum(["level_up", "stay"], { error: "Choose: level up, or stay." }).safeParse(fields.ramp_decision);
+    if (!decision.success) return fail(firstIssue(decision.error));
+    const { data: current } = await viewer.supabase.from("reviews").select("ramp_decision").eq("week_start", week).maybeSingle();
+    const before = current?.ramp_decision ?? null;
+    // Change the level only when the decision changes, so re-saving the step can't level up twice.
+    const level = viewer.settings.ramp_level;
+    let nextLevel = level;
+    if (decision.data === "level_up" && before !== "level_up") nextLevel = Math.min(4, level + 1);
+    if (decision.data === "stay" && before === "level_up") nextLevel = Math.max(1, level - 1);
+    if (nextLevel !== level) {
+      const { error: rErr } = await viewer.supabase
+        .from("settings")
+        .update({ ramp_level: nextLevel, ramp_start_date: viewer.today })
+        .eq("user_id", viewer.userId);
+      if (rErr) return dbFailure("saveReviewStep: ramp", rErr);
+    }
+    update = { ramp_decision: decision.data };
+  } else if (step === 7) {
+    const email = optionalText(3000).safeParse(fields.partner_email);
+    if (!email.success) return fail(firstIssue(email.error));
+    const saved = await savePartnerEmail(viewer, week, email.data ?? null);
+    if (!saved.ok) return saved;
     update = { completed_at: viewer.now.toISOString() };
   }
 

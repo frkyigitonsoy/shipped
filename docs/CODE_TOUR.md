@@ -148,14 +148,14 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 21: The weekly review and the gate review
 **Look at:** `app/(app)/review/page.tsx` + `lib/actions/review.ts`, then `app/(app)/tracks/[id]/gate/` + `decideGate` in `lib/actions/items.ts`.
-**Start at:** `lib/actions/review.ts:54` (`saveReviewStep`), `lib/actions/items.ts:127` (`decideGate`)
+**Start at:** `lib/actions/review.ts:88` (`saveReviewStep`), `lib/actions/items.ts:127` (`decideGate`)
 **What it does:** six steps, one per screen, saved as you go (one row per week). Step 4 (WOOP) creates real plans with reminders. The gate review ends a 6-week bet: continue (a new cycle) or kill (retire with a lesson).
 **Why this way:** the URL carries the week and step (`/review?week=…&step=3`), so every step has its own address and the browser's back button works. Back is a plain link (unsaved typing is kept as a draft); Next submits the step, and `saveReviewStep` saves it and redirects to the next step. Re-saving step 4 edits its plans instead of adding more.
 **Question:** step 5 puts the item buttons *outside* the step's `<form>`. Why?
 
 ### Stop 22: The partner email
 **Look at:** `lib/email.ts` (`buildPartnerEmail`, pure) and `tests/email.test.ts`, then `lib/partner-email.ts`, then step 4 in `app/api/tick/route.ts`. Then ARCHITECTURE.md → "(c) The Sunday partner email".
-**Start at:** `lib/email.ts:38` (`buildPartnerEmail`), `lib/partner-email.ts:20` (`composePartnerEmail`)
+**Start at:** `lib/email.ts:38` (`buildPartnerEmail`), `lib/partner-email.ts:21` (`composePartnerEmail`)
 **What it does:** on review day from 21:00, once per week, emails your partner the plain facts of your week.
 **Why this way:** it uses the same claim-then-send pattern as notifications, plus Resend's idempotency key, and it treats temporary and permanent failures differently.
 **Question:** Resend returns a 403 because you're still on the test sender. What happens at 21:01, and where do you see it?

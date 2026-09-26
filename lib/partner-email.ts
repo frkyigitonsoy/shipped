@@ -10,6 +10,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 import { buildPartnerEmail, type PartnerEmailInput } from "./email";
+import { choosePartnerEmailBody } from "./review/copilot";
 import { addDays, zonedToUtc, type LocalDate } from "./time";
 
 type Db = SupabaseClient<Database>;
@@ -28,7 +29,7 @@ export async function composePartnerEmail(
   const nextWeekTo = zonedToUtc(addDays(weekStart, 14), "00:00", tz).toISOString();
 
   const [review, entries, live, plans, gates] = await Promise.all([
-    db.from("reviews").select("completed_at").eq("user_id", user.user_id).eq("week_start", weekStart).maybeSingle(),
+    db.from("reviews").select("id, completed_at").eq("user_id", user.user_id).eq("week_start", weekStart).maybeSingle(),
     db
       .from("log_entries")
       .select("entry_date, moved_forward")
@@ -76,5 +77,22 @@ export async function composePartnerEmail(
         g.gate_decision === "continue" || g.gate_decision === "kill",
     ),
   };
-  return buildPartnerEmail(input);
+  const template = buildPartnerEmail(input);
+
+  // v2 §8.3: a completed review with an edited copilot email sends that text instead.
+  let editedEmail: string | null = null;
+  if (review.data?.completed_at) {
+    const { data: drafts } = await db
+      .from("ai_drafts")
+      .select("content")
+      .eq("user_id", user.user_id)
+      .eq("kind", "review")
+      .eq("ref_id", review.data.id)
+      .is("dismissed_at", null)
+      .order("created_at", { ascending: false })
+      .limit(5);
+    const withEmail = (drafts ?? []).map((d) => d.content as { partner_email_final?: unknown } | null).find((c) => typeof c?.partner_email_final === "string");
+    editedEmail = (withEmail?.partner_email_final as string | undefined) ?? null;
+  }
+  return { subject: template.subject, text: choosePartnerEmailBody(template.text, { completed: Boolean(review.data?.completed_at), editedEmail }) };
 }
