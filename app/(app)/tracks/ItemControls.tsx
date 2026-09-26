@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createItem, makeItemLive, markItemDone, parkItem, retireItem } from "@/lib/actions/items";
-import { DEFAULT_PARK_DAYS, TRACK_LABELS, type Track } from "@/lib/rules";
+import { DEFAULT_PARK_DAYS } from "@/lib/rules";
 import { addDays, type LocalDate } from "@/lib/time";
 import { ActionForm } from "@/components/ActionForm";
 import { ResolutionFields } from "@/components/ResolutionFields";
@@ -19,6 +19,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { Button, Field, Input, Textarea, buttonStyles, cx } from "@/components/ui";
 
 type ItemRef = { id: string; title: string };
+/** The track an item belongs to, as the add form needs it. */
+export type TrackRef = { id: string; name: string; runs_bets: boolean };
 /** The live item currently in the way, if any, and whether it's blocked at its gate. */
 export type Occupant = (ItemRef & { pastGate: boolean }) | null;
 
@@ -119,6 +121,7 @@ export function ParkedItemActions({
   due = false,
   reason = null,
   gateReturn,
+  needsGates = false,
 }: {
   item: ItemRef;
   occupant: Occupant;
@@ -127,6 +130,8 @@ export function ParkedItemActions({
   due?: boolean;
   reason?: string | null;
   gateReturn?: string;
+  /** Its track runs 6-week bets and it has no gates yet: ask for them when it goes live. */
+  needsGates?: boolean;
 }) {
   const [open, setOpen] = useState<"live" | "retire" | "keep" | null>(null);
   const close = () => setOpen(null);
@@ -161,6 +166,7 @@ export function ParkedItemActions({
             actions={<SubmitButton pendingLabel="Switching…">Make it live</SubmitButton>}
           >
             <input type="hidden" name="id" value={item.id} />
+            {needsGates ? <GatesField /> : null}
             {occupant ? (
               <ResolutionFields currentId={occupant.id} currentTitle={occupant.title} today={today} />
             ) : (
@@ -176,11 +182,29 @@ export function ParkedItemActions({
   );
 }
 
+function GatesField() {
+  return (
+    <Field
+      label="Gates, written now while you're calm"
+      htmlFor="gates"
+      hint="Continue if… / Kill if… Measurable, and checked in six weeks."
+    >
+      <Textarea
+        id="gates"
+        name="gates"
+        required
+        rows={3}
+        placeholder={"Continue if 3 people pay for the pilot.\nKill if nobody replies to 20 messages."}
+      />
+    </Field>
+  );
+}
+
 function GateBlocked({ occupant, gateReturn }: { occupant: ItemRef; gateReturn?: string }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-ink-2">
-        &ldquo;{occupant.title}&rdquo; reached its six-week gate. Decide on it first (continue or kill), then the build
+        &ldquo;{occupant.title}&rdquo; reached its six-week gate. Decide on it first (continue or kill), then the
         slot is yours to fill.
       </p>
       <Link href={gateHref(occupant.id, gateReturn)} className={buttonStyles.primary}>
@@ -202,7 +226,7 @@ export function AddItemButton({
   primary = false,
   autoOpen = false,
 }: {
-  track: Track;
+  track: TrackRef;
   occupant: Occupant;
   today: LocalDate;
   label?: string;
@@ -214,8 +238,8 @@ export function AddItemButton({
   // Remove it from the address as soon as it has, so later refreshes of /tracks
   // (after saving) can't pop another sheet open.
   useEffect(() => {
-    if (autoOpen) window.history.replaceState(null, "", `/tracks#${track}`);
-  }, [autoOpen, track]);
+    if (autoOpen) window.history.replaceState(null, "", `/tracks#${track.id}`);
+  }, [autoOpen, track.id]);
   // Default: live if the track is empty, parked if something is already live.
   const [status, setStatus] = useState<"live" | "parked">(occupant ? "parked" : "live");
   const close = () => setOpen(false);
@@ -223,10 +247,10 @@ export function AddItemButton({
   return (
     <>
       <Button variant={primary ? "primary" : "quiet"} className={primary ? "w-full" : "min-h-10 px-0 text-sm"} onClick={() => setOpen(true)}>
-        {label ?? `+ Add to ${TRACK_LABELS[track]}`}
+        {label ?? `+ Add to ${track.name}`}
       </Button>
 
-      <Sheet open={open} onClose={close} title={`New ${TRACK_LABELS[track].toLowerCase()} item`}>
+      <Sheet open={open} onClose={close} title={`New item in ${track.name}`}>
         <ActionForm
           action={createItem}
           onSuccess={close}
@@ -236,28 +260,14 @@ export function AddItemButton({
             )
           }
         >
-          <input type="hidden" name="track" value={track} />
+          <input type="hidden" name="track_id" value={track.id} />
           <Field label="Title" htmlFor="title">
             <Input id="title" name="title" required minLength={3} maxLength={120} data-autofocus />
           </Field>
           <Field label="Why this? (optional)" htmlFor="why">
             <Textarea id="why" name="why" rows={2} />
           </Field>
-          {track === "build" ? (
-            <Field
-              label="Gates, written now while you're calm"
-              htmlFor="gates"
-              hint="Continue if… / Kill if… Measurable, and checked in six weeks."
-            >
-              <Textarea
-                id="gates"
-                name="gates"
-                required
-                rows={3}
-                placeholder={"Continue if 3 people pay for the pilot.\nKill if nobody replies to 20 messages."}
-              />
-            </Field>
-          ) : null}
+          {track.runs_bets && status === "live" ? <GatesField /> : null}
 
           <fieldset className="grid grid-cols-2 gap-2">
             <legend className="mb-1.5 text-sm font-medium text-ink-2">When?</legend>

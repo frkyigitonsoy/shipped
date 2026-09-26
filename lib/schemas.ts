@@ -11,7 +11,8 @@
  */
 import { z } from "zod";
 import { isLocalDate, isLocalTime, isValidTimeZone } from "./time";
-import { TRACKS } from "./rules";
+import { MAX_TRACK_CAP, MIN_TRACK_CAP, TRACK_NAME_MAX, TRACK_NAME_MIN } from "./rules";
+import { BLOCK_LENGTHS } from "./ramp";
 
 // ---------------------------------------------------------------------------
 // Building blocks
@@ -37,7 +38,7 @@ export const localTimeField = (message = "Pick a time.") =>
 export const uuidField = z.uuid("That item doesn't exist.");
 export const optionalUuid = z.preprocess(blankToUndefined, z.uuid().optional());
 
-export const trackField = z.enum(TRACKS, { error: "Choose a track: cash, build or signal." });
+export const trackIdField = z.uuid("Choose a track.");
 
 /** FormData -> plain object (each field's last value as a string). */
 export function formToObject(form: FormData): Record<string, string> {
@@ -110,7 +111,7 @@ export function resolutionFromForm(fields: Record<string, string>) {
 }
 
 export const newItemSchema = z.object({
-  track: trackField,
+  track_id: trackIdField,
   title: titleField,
   why: optionalText(500),
   gates: optionalText(1000),
@@ -136,8 +137,77 @@ export const itemIdSchema = z.object({ id: uuidField });
 
 export const makeLiveSchema = z.object({
   id: uuidField,
+  // A parked item going live in a bets track may need its gates written now.
+  gates: optionalText(1000),
   resolution: resolutionSchema.optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Tracks (v2 §3.1, §4.1)
+// ---------------------------------------------------------------------------
+
+/** "on" from a checkbox, "true" from a hidden field; anything else is false. */
+const checkbox = z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean());
+
+export const trackNameField = z
+  .string({ error: "Give the track a name." })
+  .trim()
+  .min(TRACK_NAME_MIN, `Give the track a name (at least ${TRACK_NAME_MIN} characters).`)
+  .max(TRACK_NAME_MAX, `Keep the name under ${TRACK_NAME_MAX} characters.`);
+
+export const newTrackSchema = z.object({
+  name: trackNameField,
+  description: optionalText(200),
+  runs_bets: checkbox,
+  /** From the "archive one first" picker when the cap is reached. */
+  archive_id: optionalUuid,
+  archive_reason: optionalText(500),
+});
+
+export const editTrackSchema = z.object({
+  id: uuidField,
+  name: trackNameField,
+  description: optionalText(200),
+  runs_bets: checkbox,
+  /** Turning bets on while an item is live: its gates, written now. */
+  gates: optionalText(1000),
+});
+
+export const archiveTrackSchema = z.object({
+  id: uuidField,
+  archive_reason: requiredText("Say why you're archiving this track. One line is enough.", 500),
+});
+
+export const trackIdSchema = z.object({ id: uuidField });
+export const moveSchema = z.object({ id: uuidField, direction: z.enum(["up", "down"]) });
+
+// ---------------------------------------------------------------------------
+// Steps (v2 §3.2, §4.2)
+// ---------------------------------------------------------------------------
+
+export const stepTextField = z
+  .string({ error: "Write the step." })
+  .trim()
+  .min(3, "A step needs at least 3 characters.")
+  .max(160, "Keep a step under 160 characters.");
+
+export const newStepSchema = z.object({ item_id: uuidField, text: stepTextField });
+export const editStepSchema = z.object({ id: uuidField, text: stepTextField });
+export const stepIdSchema = z.object({ id: uuidField });
+
+// ---------------------------------------------------------------------------
+// Blocks (v2 §3.3, §4.4)
+// ---------------------------------------------------------------------------
+
+export const startBlockSchema = z.object({
+  track_id: optionalUuid,
+  item_id: optionalUuid,
+  planned_minutes: z.coerce
+    .number()
+    .int()
+    .refine((m) => (BLOCK_LENGTHS as readonly number[]).includes(m), "Pick 25, 50 or 90 minutes."),
+});
+export const finishBlockSchema = z.object({ id: uuidField, completed: checkbox });
 
 // ---------------------------------------------------------------------------
 // Shipped log
@@ -157,6 +227,7 @@ export const logEntrySchema = z.object({
 /** "If <date> <time> <place>, then I <action>." Date and time are local; the action converts them to UTC. */
 export const planSchema = z.object({
   item_id: optionalUuid,
+  step_id: optionalUuid,
   date: localDateField("Pick a day."),
   time: localTimeField("Pick a time."),
   trigger_place: optionalText(120),
@@ -224,4 +295,9 @@ export const settingsSchema = z.object({
   partner_name: optionalText(80),
   partner_email: z.preprocess(blankToUndefined, z.email("Enter a valid email for your partner.").optional()),
   forgiveness_line: requiredText("Write a forgiveness line. It's what you'll read when you're stuck.", 300),
+  max_active_tracks: z.coerce
+    .number()
+    .int()
+    .min(MIN_TRACK_CAP, `Pick between ${MIN_TRACK_CAP} and ${MAX_TRACK_CAP} active tracks.`)
+    .max(MAX_TRACK_CAP, `Pick between ${MIN_TRACK_CAP} and ${MAX_TRACK_CAP} active tracks.`),
 });

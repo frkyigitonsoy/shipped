@@ -10,7 +10,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Field, Select, Textarea } from "@/components/ui";
 
-export function LogForm({ items, prefill }: { items: { id: string; title: string }[]; prefill?: string }) {
+export function LogForm({ items, prefill, prefillItem }: { items: { id: string; title: string }[]; prefill?: string; prefillItem?: string }) {
   const router = useRouter();
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -52,7 +52,7 @@ export function LogForm({ items, prefill }: { items: { id: string; title: string
       </Field>
       {items.length > 0 ? (
         <Field label="For which item? (optional)" htmlFor="item_id">
-          <Select id="item_id" name="item_id" defaultValue="">
+          <Select id="item_id" name="item_id" defaultValue={items.some((i) => i.id === prefillItem) ? prefillItem : ""}>
             <option value="">None</option>
             {items.map((i) => (
               <option key={i.id} value={i.id}>

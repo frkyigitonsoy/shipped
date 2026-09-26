@@ -11,9 +11,11 @@ const base: PartnerEmailInput = {
     { entry_date: "2026-09-23", moved_forward: "Sent the proposal to Deniz." },
     { entry_date: "2026-09-21", moved_forward: "Wrote the first draft." },
   ],
-  liveItems: [
-    { track: "build", title: "Assay", cycle_ends_on: "2026-11-02" },
-    { track: "cash", title: "Client audit", cycle_ends_on: null },
+  tracks: [
+    { name: "Cash", live: { title: "Client audit", cycle_ends_on: null } },
+    { name: "Build", live: { title: "Assay", cycle_ends_on: "2026-11-02" } },
+    { name: "Signal", live: null },
+    { name: "Family business", live: null },
   ],
   nextWeekPlans: [{ trigger_at: "2026-09-29T04:30:00Z", trigger_place: "at my desk", action: "open the draft and write the intro" }],
   gateDecisions: [],
@@ -49,6 +51,9 @@ describe("the weekly partner email", () => {
     expect(text).toContain("- Cash: Client audit");
     expect(text).toContain("- Build: Assay (gate 2 Nov)");
     expect(text).toContain("- Signal: nothing live");
+    expect(text).toContain("- Family business: nothing live");
+    // In your track order.
+    expect(text.indexOf("- Cash:")).toBeLessThan(text.indexOf("- Build:"));
   });
 
   it("lists next week's plans as if-then sentences in local time", () => {

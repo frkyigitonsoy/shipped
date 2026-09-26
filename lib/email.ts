@@ -11,7 +11,6 @@
 import "server-only";
 import { Resend } from "resend";
 import { requireEnv } from "./env";
-import { TRACK_LABELS, TRACKS, type Track } from "./rules";
 import { addDays, formatInstant, formatLocalDate, type LocalDate } from "./time";
 import { planSentence } from "./schedule";
 
@@ -21,7 +20,8 @@ export type PartnerEmailInput = {
   timeZone: string;
   reviewCompleted: boolean;
   entries: { entry_date: LocalDate; moved_forward: string }[];
-  liveItems: { track: Track; title: string; cycle_ends_on: LocalDate | null }[];
+  /** Every active track in its order, with its live item (null = nothing live). */
+  tracks: { name: string; live: { title: string; cycle_ends_on: LocalDate | null } | null }[];
   nextWeekPlans: { trigger_at: string; trigger_place: string | null; action: string }[];
   gateDecisions: { title: string; gate_decision: "continue" | "kill"; gate_note: string | null }[];
 };
@@ -51,10 +51,10 @@ export function buildPartnerEmail(input: PartnerEmailInput): { subject: string; 
   lines.push("");
 
   lines.push("Live now:");
-  for (const track of TRACKS) {
-    const item = input.liveItems.find((i) => i.track === track);
+  for (const track of input.tracks) {
+    const item = track.live;
     const gate = item?.cycle_ends_on ? ` (gate ${formatLocalDate(item.cycle_ends_on, "d MMM")})` : "";
-    lines.push(`- ${TRACK_LABELS[track]}: ${item ? item.title + gate : "nothing live"}`);
+    lines.push(`- ${track.name}: ${item ? item.title + gate : "nothing live"}`);
   }
   lines.push("");
 

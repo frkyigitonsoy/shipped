@@ -61,6 +61,16 @@ export function SettingsForm({ settings, timeZones }: { settings: Settings; time
         </Field>
       </div>
 
+      <Field label="Active tracks, at most" htmlFor="max_active_tracks" hint="Adding a track beyond this asks you to archive one first.">
+        <Select id="max_active_tracks" name="max_active_tracks" defaultValue={String(settings.max_active_tracks)}>
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </Select>
+      </Field>
+
       <Field label="Your forgiveness line" htmlFor="forgiveness_line" hint="Shown in large type when you press I'm stuck.">
         <Textarea id="forgiveness_line" name="forgiveness_line" required rows={3} defaultValue={settings.forgiveness_line} />
       </Field>

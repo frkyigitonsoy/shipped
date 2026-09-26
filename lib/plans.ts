@@ -19,6 +19,8 @@ export type PlanInput = {
   action: string;
   trigger_place?: string | null;
   item_id?: string | null;
+  /** "Make it a plan" on a step links the plan to that step (v2 §4.2). */
+  step_id?: string | null;
 };
 
 /** Small grace so "now" typed at 07:30:40 still counts as 07:30. */
@@ -40,11 +42,20 @@ export async function insertPlan(viewer: Viewer, input: PlanInput): Promise<Acti
   const checked = checkPlanInput(viewer, input);
   if (!checked.ok) return checked;
 
+  // A plan for a step belongs to the step's item.
+  let itemId = input.item_id ?? null;
+  if (input.step_id) {
+    const { data: step } = await viewer.supabase.from("steps").select("item_id").eq("id", input.step_id).maybeSingle();
+    if (!step) return fail("That step doesn't exist.");
+    itemId = step.item_id;
+  }
+
   const { data: plan, error } = await viewer.supabase
     .from("plans")
     .insert({
       user_id: viewer.userId,
-      item_id: input.item_id ?? null,
+      item_id: itemId,
+      step_id: input.step_id ?? null,
       trigger_at: checked.data.toISOString(),
       trigger_place: input.trigger_place ?? null,
       action: input.action,

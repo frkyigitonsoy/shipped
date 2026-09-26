@@ -6,7 +6,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { Woop } from "@/lib/actions/review";
-import { TRACK_LABELS, TRACKS, isPastGate, liveItemIn } from "@/lib/rules";
+import { isPastGate, liveItemIn } from "@/lib/rules";
+import { loadActiveTracks } from "@/lib/tracks";
 import { planSentence } from "@/lib/schedule";
 import { addDays, formatLocalDate, localDate, localTime, reviewWeekOf } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
@@ -131,7 +132,10 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
 
   // --- Step 4: WOOP per track with a live item ---------------------------------------------
   if (step === 4) {
-    const { data: items } = await supabase.from("items").select("id, track, status, title").eq("status", "live");
+    const [{ data: items }, tracks] = await Promise.all([
+      supabase.from("items").select("id, track_id, status, title").eq("status", "live"),
+      loadActiveTracks({ supabase }),
+    ]);
     const planIds = Object.values(woop).map((w) => w?.plan_id).filter((id): id is string => Boolean(id));
     const { data: plans } = planIds.length
       ? await supabase.from("plans").select("id, trigger_at, trigger_place, action").in("id", planIds)
@@ -148,7 +152,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
             For each live item: the <b>W</b>ish, the best <b>O</b>utcome, the main <b>O</b>bstacle inside you, then the <b>P</b>lan, an if-then
             for next week.
           </p>
-          {TRACKS.map((track) => {
+          {tracks.map(({ id: track, name }) => {
             const item = liveItemIn(items ?? [], track);
             if (!item) return null;
             const w = woop[track];
@@ -157,7 +161,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
             return (
               <fieldset key={track} className="flex flex-col gap-3 border-t border-rule pt-4">
                 <legend className="pb-2">
-                  <span className="text-sm text-ink-3">{TRACK_LABELS[track]}</span>
+                  <span className="text-sm text-ink-3">{name}</span>
                   <span className="block font-serif text-xl">{item.title}</span>
                 </legend>
                 <input type="hidden" name={f("present")} value="1" />
@@ -203,10 +207,11 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
   if (step === 5) {
     const { data: items } = await supabase
       .from("items")
-      .select("id, track, status, title, park_reason, review_on, cycle_ends_on")
+      .select("id, track_id, status, title, gates, park_reason, review_on, cycle_ends_on, tracks(name, runs_bets, status)")
       .in("status", ["live", "parked"]);
-    const live = (items ?? []).filter((i) => i.status === "live");
-    const dueParked = (items ?? []).filter((i) => i.status === "parked" && i.review_on !== null && i.review_on <= today);
+    const all = (items ?? []).map(({ tracks, ...i }) => ({ ...i, trackName: tracks?.name ?? "", runs_bets: tracks?.runs_bets ?? false, trackActive: tracks?.status === "active" }));
+    const live = all.filter((i) => i.status === "live");
+    const dueParked = all.filter((i) => i.status === "parked" && i.trackActive && i.review_on !== null && i.review_on <= today);
 
     return (
       <>
@@ -218,7 +223,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
           {live.map((i) => (
             <div key={i.id} className="flex flex-col gap-2 border-t border-rule pt-3">
               <p>
-                <span className="text-sm text-ink-3">{TRACK_LABELS[i.track]} · live</span>
+                <span className="text-sm text-ink-3">{i.trackName} · live</span>
                 <span className="block font-medium">{i.title}</span>
               </p>
               <LiveItemActions item={{ id: i.id, title: i.title }} today={today} pastGate={isPastGate(i, today)} gateReturn={href(5)} />
@@ -226,11 +231,11 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
           ))}
           {dueParked.length > 0 ? <h3 className="pt-2 text-sm font-medium text-accent">Parked and up for review</h3> : null}
           {dueParked.map((i) => {
-            const occupant = liveItemIn(live, i.track);
+            const occupant = liveItemIn(live, i.track_id);
             return (
               <div key={i.id} className="flex flex-col gap-2 border-t border-rule pt-3">
                 <p>
-                  <span className="text-sm text-ink-3">{TRACK_LABELS[i.track]} · parked since: {i.park_reason}</span>
+                  <span className="text-sm text-ink-3">{i.trackName} · parked since: {i.park_reason}</span>
                   <span className="block font-medium">{i.title}</span>
                 </p>
                 <ParkedItemActions
@@ -240,6 +245,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
                   due
                   reason={i.park_reason}
                   gateReturn={href(5)}
+                  needsGates={i.runs_bets && !i.gates?.trim()}
                 />
               </div>
             );

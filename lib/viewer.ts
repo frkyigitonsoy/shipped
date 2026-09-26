@@ -37,6 +37,9 @@ function fallbackSettings(userId: string): Settings {
     partner_name: null,
     partner_email: null,
     forgiveness_line: "Lost time is lost. Blaming myself won't get it back; the next 10 minutes might.",
+    max_active_tracks: 4,
+    ramp_level: 1,
+    ramp_start_date: new Date().toISOString().slice(0, 10),
     updated_at: new Date(0).toISOString(),
   };
 }

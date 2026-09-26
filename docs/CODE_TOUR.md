@@ -29,7 +29,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 4: The business rules
 **Look at:** `lib/rules.ts`, then `tests/rules.test.ts`.
-**Start at:** `lib/rules.ts:79` (`checkCanGoLive`), `lib/rules.ts:156` (`checkStatusChange`)
+**Start at:** `lib/rules.ts:91` (`checkCanGoLive`), `lib/rules.ts:207` (`checkStatusChange`)
 **What it does:** the framework's rules as *pure functions*: data in, `{ok}` or `{ok:false, message}` out.
 **Why this way:** pure functions are the easiest code to read and test. Server actions and the UI call the same functions, so the rules are written once.
 **Question:** why does `checkStatusChange` refuse to *retire* a bet that has reached its gate, when retiring is exactly what "kill" does?
@@ -78,21 +78,21 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 11: "Who is asking, and what is their today?"
 **Look at:** `lib/viewer.ts`, then `lib/actions/result.ts` and `lib/db-errors.ts`.
-**Start at:** `lib/viewer.ts:45` (`findViewer`)
+**Start at:** `lib/viewer.ts:48` (`findViewer`)
 **What it does:** every page and action starts from the same context (a client acting as you, your settings, *your* today) and ends with the same result shape.
 **Why this way:** one place computes "today" in your time zone, so no screen accidentally uses the server's clock. One result shape means the UI always knows how to show an error.
 **Question:** why do server actions call `findViewer()` (which returns null) while pages call `getViewer()` (which redirects)?
 
 ### Stop 12: The three-layer rule, the middle layer
 **Look at:** `lib/actions/items.ts`, especially `makeRoom()` and `makeItemLive()`. Then ADR 0006.
-**Start at:** `lib/actions/items.ts:111` (`makeRoom`), `lib/actions/items.ts:186` (`makeItemLive`)
+**Start at:** `lib/actions/items.ts:120` (`makeRoom`), `lib/actions/items.ts:200` (`makeItemLive`)
 **What it does:** before a new item goes live, the item currently live in that track is demoted first (parked, retired or marked done, whichever you chose in the dialog), and only then is the new item made live. The demotion is checked against `lib/rules.ts` (`checkDemotion`) before anything is written.
 **Why this way:** demote first, then promote, so there's never a moment with two live items. And if a race slips through anyway, the database's index answers `23505`, which `dbFailure` turns into a sentence.
 **Question:** the current item is demoted and then the promotion fails (network drop). What state is the track in, and why is that acceptable?
 
 ### Stop 13: The forced dialog, the UI layer
 **Look at:** `app/(app)/tracks/page.tsx` (the Server Component: reads items, works out the "occupant"), then `app/(app)/tracks/ItemControls.tsx` and `components/ResolutionFields.tsx` (Client Components: sheets and forms).
-**Start at:** `components/ResolutionFields.tsx:24` (`ResolutionFields`), `app/(app)/tracks/ItemControls.tsx:115` (`ParkedItemActions`)
+**Start at:** `components/ResolutionFields.tsx:24` (`ResolutionFields`), `app/(app)/tracks/ItemControls.tsx:117` (`ParkedItemActions`)
 **What it does:** "Make live" on a parked item opens a sheet. If the track is occupied, you must choose park (reason + date), retire (lesson) or done before you can submit. If the occupant is a bet past its gate, the only option is the gate review.
 **Why this way:** the page decides *what* to show on the server, where the data is. The interactive bits are small Client Components. `components/Sheet.tsx` uses the browser's native `<dialog>` for focus and Escape handling.
 **Question:** the UI already prevents a second live item. Name two ways a second-live request could still reach the server.
@@ -106,21 +106,21 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 15: The database self-test
 **Look at:** `supabase/tests/selftest.sql`, then RUNBOOK → "Check the rules in SQL".
-**Start at:** `supabase/tests/selftest.sql:138` (`raise`)
+**Start at:** `supabase/tests/selftest.sql:192` (`raise`)
 **What it does:** runs 22 numbered checks against the real database (the rules they cover are listed in RUNBOOK → "Check the rules in SQL"), acting as two users, a logged-out visitor and the scheduler, then undoes itself.
 **Why this way:** unit tests (`tests/`) never touch the database (ADR 0012), so this is how the SQL half of the rules is checked. The trick: an error raised at the end of a `do $$` block rolls back everything the block did.
 **Question:** check 10 tries to insert a row with someone else's `user_id`. Which part of the migration refuses it, and with which error code?
 
 ### Stop 16: Notifications as pure decisions
 **Look at:** `lib/schedule.ts`, then `tests/tick.test.ts`.
-**Start at:** `lib/schedule.ts:116` (`buildDailyNotifications`), `lib/schedule.ts:280` (`skipReason`)
+**Start at:** `lib/schedule.ts:121` (`buildDailyNotifications`), `lib/schedule.ts:305` (`skipReason`)
 **What it does:** decides which reminders should exist today (`buildDailyNotifications`), what they say, their dedupe keys, whether a claimed one is too late (`partitionStale`), and whether it should still go out (`skipReason`).
 **Why this way:** these are the parts most likely to be subtly wrong (time zones, midnight, keys), so they're pure and tested. The route that uses them stays thin.
 **Question:** why is the date part of the key `gate_due:<item>:<date>`, when the item id alone seems unique enough?
 
 ### Stop 17: The heart: `/api/tick`
 **Look at:** `app/api/tick/route.ts`, top to bottom. Then `claim_due_notifications` in the migration. Then ADRs 0007 and 0008.
-**Start at:** `app/api/tick/route.ts:60` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
+**Start at:** `app/api/tick/route.ts:62` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
 **What it does:** every minute: authenticate the caller, materialise, claim, skip what's stale or obsolete, send, record, log one JSON line.
 **Why this way:** each step is safe to repeat, so pg_cron can call it as often as it likes, and you can `curl` it by hand. It's the only file that uses the service-role key (spec rule 8).
 **Question:** a tick claims 10 notifications and then crashes before sending any. What happens to those 10, and why is that the intended behaviour?
@@ -134,7 +134,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 19: Plans and the 10-minute timer
 **Look at:** `lib/actions/plans.ts`, `components/PlanControls.tsx`, `app/(app)/plans/[id]/`, `components/Countdown.tsx`.
-**Start at:** `lib/plans.ts:39` (`insertPlan`), `components/Countdown.tsx:13` (`Countdown`)
+**Start at:** `lib/plans.ts:41` (`insertPlan`), `components/Countdown.tsx:13` (`Countdown`)
 **What it does:** a plan writes its own reminder row when it's saved. Editing its time moves that row while it's unsent. "Start 10 minutes" schedules a "10 minutes done" push and shows a countdown.
 **Why this way:** the countdown computes "end minus now" instead of ticking down, so it's right after the phone sleeps, and the push arrives even if the app is closed.
 **Question:** you edit a plan's time *after* its reminder went out. Why doesn't a new reminder get scheduled, and which database rule would refuse it anyway?
@@ -148,7 +148,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 21: The weekly review and the gate review
 **Look at:** `app/(app)/review/page.tsx` + `lib/actions/review.ts`, then `app/(app)/tracks/[id]/gate/` + `decideGate` in `lib/actions/items.ts`.
-**Start at:** `lib/actions/review.ts:53` (`saveReviewStep`), `lib/actions/items.ts:244` (`decideGate`)
+**Start at:** `lib/actions/review.ts:54` (`saveReviewStep`), `lib/actions/items.ts:269` (`decideGate`)
 **What it does:** six steps, one per screen, saved as you go (one row per week). Step 4 (WOOP) creates real plans with reminders. The gate review ends a 6-week bet: continue (a new cycle) or kill (retire with a lesson).
 **Why this way:** the URL carries the week and step (`/review?week=…&step=3`), so every step has its own address and the browser's back button works. Back is a plain link (unsaved typing is kept as a draft); Next submits the step, and `saveReviewStep` saves it and redirects to the next step. Re-saving step 4 edits its plans instead of adding more.
 **Question:** step 5 puts the item buttons *outside* the step's `<form>`. Why?
@@ -162,7 +162,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 23: The tests, all together
 **Look at:** `tests/` (rules, time, tick, email, safe-next, boundaries) and `supabase/tests/selftest.sql`. Then ADR 0012.
-**Start at:** `tests/rules.test.ts:40` (`rule`)
+**Start at:** `tests/rules.test.ts:51` (`rule`)
 **What it does:** proves the rules, the time-zone maths, the scheduler's decisions, the email's content, that the login redirect only goes to our own pages, where secrets may appear, and (in SQL) the database's own guarantees.
 **Why this way:** pure functions get fast unit tests. The database gets a self-test that undoes itself. The iPhone gets a manual checklist, because push on iOS can't be automated.
 **Question:** which of spec §11's six required tests lives in which file?

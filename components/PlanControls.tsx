@@ -24,6 +24,8 @@ export type PlanDefaults = {
   trigger_place?: string | null;
   action?: string;
   item_id?: string | null;
+  /** "Make it a plan" on a step (v2 §4.2): the plan is linked to the step. */
+  step_id?: string | null;
 };
 
 /** The shared fields of the plan form. */
@@ -31,6 +33,7 @@ function PlanFields({ defaults, items, today }: { defaults: PlanDefaults; items:
   return (
     <>
       {defaults.id ? <input type="hidden" name="id" value={defaults.id} /> : null}
+      {defaults.step_id ? <input type="hidden" name="step_id" value={defaults.step_id} /> : null}
       <p className="text-sm font-medium text-ink-2">If…</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Day" htmlFor="date">
@@ -46,7 +49,7 @@ function PlanFields({ defaults, items, today }: { defaults: PlanDefaults; items:
       <Field label="…then I" htmlFor="action" hint={PLAN_ACTION_HINT}>
         <Textarea id="action" name="action" required rows={2} placeholder="open the draft and write the intro" defaultValue={defaults.action ?? ""} />
       </Field>
-      {items.length > 0 ? (
+      {items.length > 0 && !defaults.step_id ? (
         <Field label="For which item? (optional)" htmlFor="item_id">
           <Select id="item_id" name="item_id" defaultValue={defaults.item_id ?? ""}>
             <option value="">None</option>
@@ -68,17 +71,19 @@ export function AddPlanButton({
   today,
   label = "+ Add an if-then plan",
   variant = "quiet",
+  className,
 }: {
   defaults: PlanDefaults;
   items: ItemOption[];
   today: LocalDate;
   label?: string;
   variant?: "primary" | "secondary" | "quiet";
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant={variant} className={variant === "quiet" ? "min-h-10 px-0 text-sm" : "w-full"} onClick={() => setOpen(true)}>
+      <Button variant={variant} className={className ?? (variant === "quiet" ? "min-h-10 px-0 text-sm" : "w-full")} onClick={() => setOpen(true)}>
         {label}
       </Button>
       <Sheet open={open} onClose={() => setOpen(false)} title="New if-then plan">

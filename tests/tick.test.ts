@@ -6,6 +6,8 @@
 // same inputs always produce the same keys, and stale rows are never sent.
 import { describe, expect, it } from "vitest";
 import {
+  blockIdFromKey,
+  blockTimerNotification,
   buildDailyNotifications,
   dedupeKey,
   morningBody,
@@ -91,11 +93,11 @@ describe("materialise: recurring notifications for 'today'", () => {
 
   it("adds gate and park reminders at 09:00 on their day, for the right items only", () => {
     const items: ScheduleItem[] = [
-      { id: "bet", user_id: USER, track: "build", status: "live", title: "Assay", cycle_ends_on: "2026-09-26", review_on: null },
-      { id: "later-bet", user_id: USER, track: "build", status: "live", title: "X", cycle_ends_on: "2026-10-01", review_on: null },
-      { id: "idea", user_id: USER, track: "signal", status: "parked", title: "Newsletter", cycle_ends_on: null, review_on: "2026-09-26" },
-      { id: "done", user_id: USER, track: "cash", status: "done", title: "Old", cycle_ends_on: null, review_on: "2026-09-26" },
-      { id: "other-user", user_id: "someone-else", track: "signal", status: "parked", title: "No", cycle_ends_on: null, review_on: "2026-09-26" },
+      { id: "bet", user_id: USER, runs_bets: true, status: "live", title: "Assay", cycle_ends_on: "2026-09-26", review_on: null },
+      { id: "later-bet", user_id: USER, runs_bets: true, status: "live", title: "X", cycle_ends_on: "2026-10-01", review_on: null },
+      { id: "idea", user_id: USER, runs_bets: false, status: "parked", title: "Newsletter", cycle_ends_on: null, review_on: "2026-09-26" },
+      { id: "done", user_id: USER, runs_bets: false, status: "done", title: "Old", cycle_ends_on: null, review_on: "2026-09-26" },
+      { id: "other-user", user_id: "someone-else", runs_bets: false, status: "parked", title: "No", cycle_ends_on: null, review_on: "2026-09-26" },
     ];
     const rows = buildDailyNotifications(settings, items, saturday);
     const extra = rows.filter((r) => r.kind === "gate_due" || r.kind === "park_review");
@@ -206,7 +208,7 @@ describe("last-second checks before sending", () => {
 
   it("a gate reminder is skipped once the gate was decided (continue moved the date, kill retired it)", () => {
     const r = row("gate_due", "2026-10-05T06:00:00Z", "gate_due:bet:2026-10-05");
-    const bet = { track: "build" as const, status: "live" as const, cycle_ends_on: "2026-10-05", review_on: null };
+    const bet = { runs_bets: true, status: "live" as const, cycle_ends_on: "2026-10-05", review_on: null };
     expect(skipReason(r, { item: bet })).toBeNull();
     expect(skipReason(r, { item: { ...bet, cycle_ends_on: "2026-11-16" } })).toBe("skipped: gate already decided");
     expect(skipReason(r, { item: null })).toBe("skipped: gate already decided");
@@ -214,10 +216,22 @@ describe("last-second checks before sending", () => {
 
   it("a parked-item reminder is skipped once the item was handled that morning", () => {
     const r = row("park_review", "2026-10-05T06:00:00Z", "park_review:idea:2026-10-05");
-    const idea = { track: "signal" as const, status: "parked" as const, cycle_ends_on: null, review_on: "2026-10-05" };
+    const idea = { runs_bets: false, status: "parked" as const, cycle_ends_on: null, review_on: "2026-10-05" };
     expect(skipReason(r, { item: idea })).toBeNull();
     expect(skipReason(r, { item: { ...idea, review_on: "2026-11-05" } })).toBe("skipped: parked item already handled");
     expect(skipReason(r, { item: { ...idea, status: "live" } })).toBe("skipped: parked item already handled");
+  });
+
+  it("a gate reminder only goes out for a track that still runs bets", () => {
+    const r = row("gate_due", "2026-10-05T06:00:00Z", "gate_due:bet:2026-10-05");
+    const bet = { runs_bets: false, status: "live" as const, cycle_ends_on: "2026-10-05", review_on: null };
+    expect(skipReason(r, { item: bet })).toBe("skipped: gate already decided");
+  });
+
+  it("a block timer is skipped once the block was finished or stopped (v2 §3.3)", () => {
+    const r = row("block_timer", "2026-09-26T10:50:00Z", "block_timer:b1");
+    expect(skipReason(r, { blockEnded: true })).toBe("skipped: block already finished");
+    expect(skipReason(r, { blockEnded: false })).toBeNull();
   });
 
   it("morning and evening prompts are always sent", () => {
@@ -234,5 +248,23 @@ describe("last-second checks before sending", () => {
     expect(itemRefFromKey(dedupeKey.gateDue("bet", "2026-10-05"))).toEqual({ itemId: "bet", date: "2026-10-05" });
     expect(dateFromKey("morning:2026-09-26")).toBe("2026-09-26");
     expect(dateFromKey(dedupeKey.parkReview("idea", "2026-10-05"))).toBe("2026-10-05");
+  });
+});
+
+describe("block timers (v2 §3.3, §4.5)", () => {
+  it("a block fires once, at started_at + planned_minutes, and opens the block", () => {
+    const started = new Date("2026-09-26T07:00:00Z");
+    const n = blockTimerNotification(USER, "b1", started, 50);
+    expect(n.kind).toBe("block_timer");
+    expect(n.fire_at).toBe("2026-09-26T07:50:00.000Z");
+    expect(n.dedupe_key).toBe("block_timer:b1");
+    expect(n.url).toBe("/blocks/b1");
+    expect(`${n.title}. ${n.body}`).toBe("Block done. Log what moved?");
+    expect(blockIdFromKey(n.dedupe_key)).toBe("b1");
+  });
+
+  it("a 1-minute test block fires a minute later", () => {
+    const n = blockTimerNotification(USER, "b2", new Date("2026-09-26T07:00:00Z"), 1);
+    expect(n.fire_at).toBe("2026-09-26T07:01:00.000Z");
   });
 });

@@ -1,45 +1,62 @@
 /**
- * / (Today, spec §9.1). What matters right now, and nothing that judges:
+ * / (Today, v2 §4.3). What matters right now, and nothing that judges:
  *   - the shipped count (the one number, and it only goes up),
+ *   - the ramp line: level, floor, target, today's blocks (a quiet ✓ at the floor),
  *   - banners only when something needs you,
- *   - the three track slots,
+ *   - your tracks (up to your limit): the live item, its next step, "Start block",
  *   - today's if-then plans, in time order,
  *   - and, always within thumb's reach, "I'm stuck".
  */
 import Link from "next/link";
+import { StartBlockButton } from "@/components/BlockControls";
 import { AddPlanButton, PlanRowActions } from "@/components/PlanControls";
-import { TRACK_LABELS, TRACKS, isPastGate, liveItemIn } from "@/lib/rules";
+import { rampFor, rampLine } from "@/lib/ramp";
+import { isPastGate, liveItemIn } from "@/lib/rules";
 import { dayBounds, formatInstant, localDate, localDayOfWeek, localTime, reviewWeekOf } from "@/lib/time";
+import { loadActiveTracks, loadNextSteps } from "@/lib/tracks";
 import { getViewer } from "@/lib/viewer";
 
 export default async function TodayPage() {
-  const { supabase, settings, tz, now, today } = await getViewer();
+  const viewer = await getViewer();
+  const { supabase, settings, tz, now, today } = viewer;
 
   const { start, end } = dayBounds(today, tz);
-  const [{ count }, { data: items }, { count: loggedToday }, { data: plans }, { data: thisWeeksReview }] = await Promise.all([
-    // head: true = "only count, don't send the rows".
-    supabase.from("log_entries").select("*", { count: "exact", head: true }),
-    supabase.from("items").select("id, track, status, title, cycle_ends_on, review_on").in("status", ["live", "parked"]),
-    supabase.from("log_entries").select("*", { count: "exact", head: true }).eq("entry_date", today),
-    // Today's plans: trigger_at between local midnight and the next (converted to UTC).
-    supabase
-      .from("plans")
-      .select("id, trigger_at, trigger_place, action, done_at")
-      .gte("trigger_at", start)
-      .lt("trigger_at", end)
-      .order("trigger_at"),
-    supabase.from("reviews").select("completed_at").eq("week_start", reviewWeekOf(today)).maybeSingle(),
-  ]);
+  const [tracks, { count }, { data: items }, { count: loggedToday }, { data: plans }, { data: thisWeeksReview }, { data: blocks }] =
+    await Promise.all([
+      loadActiveTracks(viewer),
+      // head: true = "only count, don't send the rows".
+      supabase.from("log_entries").select("*", { count: "exact", head: true }),
+      supabase.from("items").select("id, track_id, status, title, cycle_ends_on, review_on").in("status", ["live", "parked"]),
+      supabase.from("log_entries").select("*", { count: "exact", head: true }).eq("entry_date", today),
+      // Today's plans: trigger_at between local midnight and the next (converted to UTC).
+      supabase
+        .from("plans")
+        .select("id, trigger_at, trigger_place, action, done_at")
+        .gte("trigger_at", start)
+        .lt("trigger_at", end)
+        .order("trigger_at"),
+      supabase.from("reviews").select("completed_at").eq("week_start", reviewWeekOf(today)).maybeSingle(),
+      // Today's blocks (the ramp counts completed ones) and any still running.
+      supabase.from("blocks").select("id, started_at, planned_minutes, ended_at, completed").gte("started_at", start).lt("started_at", end),
+    ]);
   const shipped = count ?? 0;
-  const all = items ?? [];
+  const betsById = new Map(tracks.map((t) => [t.id, t.runs_bets]));
+  const all = (items ?? []).map((i) => ({ ...i, runs_bets: betsById.get(i.track_id) ?? false }));
+  const activeIds = new Set(tracks.map((t) => t.id));
+  const liveItems = all.filter((i) => i.status === "live" && activeIds.has(i.track_id));
+  const nextSteps = await loadNextSteps(viewer, liveItems.map((i) => i.id));
 
-  // --- Banners: only when relevant (spec §9.1) --------------------------------
+  const completedToday = (blocks ?? []).filter((b) => b.completed).length;
+  const ramp = rampFor(settings.ramp_level);
+  const running = (blocks ?? []).find((b) => !b.ended_at && new Date(b.started_at).getTime() + b.planned_minutes * 60_000 > now.getTime());
+  const waiting = (blocks ?? []).find((b) => !b.ended_at && b !== running);
+
+  // --- Banners: only when relevant ---------------------------------------------
   const banners: { key: string; text: string; href: string; cta: string }[] = [];
-  const bet = liveItemIn(all, "build");
-  if (bet && isPastGate(bet, today)) {
+  for (const bet of liveItems.filter((i) => isPastGate(i, today))) {
     banners.push({
-      key: "gate",
-      text: `“${bet.title}” reached its six-week gate. Nothing new can take the build slot until you decide.`,
+      key: `gate-${bet.id}`,
+      text: `“${bet.title}” reached its six-week gate. Nothing new can take its slot until you decide.`,
       href: `/tracks/${bet.id}/gate`,
       cta: "Continue or kill",
     });
@@ -62,7 +79,7 @@ export default async function TodayPage() {
 
   return (
     <>
-      <header className="flex items-start justify-between gap-4 pb-6 pt-2">
+      <header className="flex items-start justify-between gap-4 pb-4 pt-2">
         <div>
           <p className="text-sm text-ink-3">{formatInstant(now, tz, "EEEE d MMMM")}</p>
           <h1 className="font-serif text-[34px] leading-tight tracking-[-0.01em]">Today</h1>
@@ -73,6 +90,29 @@ export default async function TodayPage() {
           <span className="block text-sm text-ink-2">{shipped === 1 ? "thing shipped" : "things shipped"}</span>
         </Link>
       </header>
+
+      <p className="tabular mb-6 text-sm text-ink-2">
+        {rampLine(ramp.level, completedToday)}
+        {completedToday >= ramp.floor ? (
+          <span className="ml-1.5 text-calm" aria-label="floor reached">
+            ✓
+          </span>
+        ) : null}
+      </p>
+
+      {running || waiting ? (
+        <Link
+          href={`/blocks/${(running ?? waiting)!.id}`}
+          className="mb-6 flex items-center justify-between gap-4 rounded-lg border border-rule bg-paper-2 px-4 py-3"
+        >
+          <span className="text-[15px]">
+            {running
+              ? `Block running, until ${formatInstant(new Date(new Date(running.started_at).getTime() + running.planned_minutes * 60_000), tz, "HH:mm")}`
+              : "A block's time is up. Finish it?"}
+          </span>
+          <span className="shrink-0 text-sm font-medium text-ink-2">Open →</span>
+        </Link>
+      ) : null}
 
       {banners.length > 0 ? (
         <div className="mb-6 flex flex-col gap-2">
@@ -86,24 +126,34 @@ export default async function TodayPage() {
       ) : null}
 
       <section aria-label="Tracks" className="border-t border-rule">
-        {TRACKS.map((track) => {
-          const live = liveItemIn(all, track);
+        {tracks.map((track) => {
+          const live = liveItemIn(liveItems, track.id);
+          const step = live ? nextSteps.get(live.id) : undefined;
           return (
-            <Link
-              key={track}
-              href={live ? `/tracks#${track}` : `/tracks?add=${track}`}
-              className="flex min-h-16 items-center justify-between gap-4 border-b border-rule py-3"
-            >
-              <span className="flex flex-col">
-                <span className="text-sm text-ink-3">{TRACK_LABELS[track]}</span>
-                {live ? (
-                  <span className="text-[17px] font-medium leading-snug">{live.title}</span>
-                ) : (
-                  <span className="text-[17px] text-ink-3">Choose one</span>
-                )}
-              </span>
-              <span aria-hidden className="text-ink-3">›</span>
-            </Link>
+            <div key={track.id} className="flex flex-col gap-2 border-b border-rule py-3">
+              <Link href={live ? `/items/${live.id}` : `/tracks?add=${track.id}`} className="flex items-center justify-between gap-4">
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm text-ink-3">{track.name}</span>
+                  {live ? (
+                    <span className="text-[17px] font-medium leading-snug">{live.title}</span>
+                  ) : (
+                    <span className="text-[17px] text-ink-3">Choose one</span>
+                  )}
+                  {live && step?.next ? (
+                    <span className="text-[15px] leading-snug text-ink-2">
+                      Next: {step.next.text}
+                      {step.more > 0 ? <span className="text-ink-3"> · +{step.more} more</span> : null}
+                    </span>
+                  ) : null}
+                </span>
+                <span aria-hidden className="text-ink-3">›</span>
+              </Link>
+              {live ? (
+                <div>
+                  <StartBlockButton trackId={track.id} itemId={live.id} label={live.title} />
+                </div>
+              ) : null}
+            </div>
           );
         })}
       </section>
@@ -128,12 +178,14 @@ export default async function TodayPage() {
             ))}
           </ul>
         )}
-        <AddPlanButton
-          defaults={nextFullHour(now, tz)}
-          items={all.filter((i) => i.status === "live").map((i) => ({ id: i.id, title: i.title }))}
-          today={today}
-        />
+        <AddPlanButton defaults={nextFullHour(now, tz)} items={liveItems.map((i) => ({ id: i.id, title: i.title }))} today={today} />
       </section>
+
+      <p className="pt-6 text-sm">
+        <Link href="/review" className="inline-flex min-h-11 items-center text-ink-2 underline underline-offset-4">
+          Weekly review
+        </Link>
+      </p>
 
       {/* Always visible (spec §9.1): pinned just above the tab bar, never scrolled away. */}
       <div className="h-20" aria-hidden />

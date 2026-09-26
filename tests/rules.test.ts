@@ -3,10 +3,11 @@
 // These test the *friendly* layer (server actions call these functions before
 // touching the database). The database has its own guard for the same rule:
 //
-//   create unique index one_live_item_per_track on items (user_id, track) where status = 'live';
+//   create unique index one_live_item_per_track on items (user_id, track_id) where status = 'live';
 //
-// That index lives in supabase/migrations/0001_init.sql. It is a "partial"
-// unique index: uniqueness of (user_id, track) is only checked among rows whose
+// That index lives in supabase/migrations/0003_v2.sql (v1 keyed it on the old
+// track enum). It is a "partial" unique index: uniqueness of (user_id, track_id)
+// is only checked among rows whose
 // status is 'live', so you can have many parked/retired/done items per track but
 // never two live ones. Postgres rejects a second live row with error 23505
 // (unique_violation), which lib/actions/items.ts turns into a readable message.
@@ -14,12 +15,16 @@
 // in SQL"), because unit tests here deliberately do not need a database (ADR 0012).
 import { describe, expect, it } from "vitest";
 import {
-  checkBuildGates,
+  checkArchive,
+  checkBetGates,
   checkCanGoLive,
+  checkCapChange,
   checkPark,
   checkPlanAction,
   checkRetire,
   checkStatusChange,
+  checkTrackCap,
+  checkTrackName,
   countWords,
   cycleEndsOn,
   defaultReviewOn,
@@ -29,26 +34,32 @@ import {
 
 const TODAY = "2026-09-26";
 
-const live = (id: string, track: ItemFacts["track"], extra: Partial<ItemFacts> = {}): ItemFacts => ({
+// Tracks are rows now (v2 §3.1); these ids stand in for their uuids.
+const CASH = "track-cash";
+const BUILD = "track-build";
+const SIGNAL = "track-signal";
+const FAMILY = "track-family";
+
+const live = (id: string, track_id: string, extra: Partial<ItemFacts> = {}): ItemFacts => ({
   id,
-  track,
+  track_id,
   status: "live",
   title: `Item ${id}`,
   ...extra,
 });
 
-describe("rule 1: one live item per track", () => {
-  const threeLive = [live("a", "cash"), live("b", "build"), live("c", "signal")];
+describe("rule 1: one live item per track (by track_id)", () => {
+  const fourLive = [live("a", CASH), live("b", BUILD), live("c", SIGNAL), live("d", FAMILY)];
 
-  it("a fourth live item is rejected in every track", () => {
-    for (const track of ["cash", "build", "signal"] as const) {
-      const result = checkCanGoLive(threeLive, track, "new");
+  it("another live item is rejected in every track", () => {
+    for (const track of [CASH, BUILD, SIGNAL, FAMILY]) {
+      const result = checkCanGoLive(fourLive, track, "Any", "new");
       expect(result.ok).toBe(false);
     }
   });
 
-  it("the refusal names the item in the way", () => {
-    const result = checkCanGoLive(threeLive, "cash", "new");
+  it("the refusal names the track and the item in the way", () => {
+    const result = checkCanGoLive(fourLive, CASH, "Cash", "new");
     expect(result).toEqual({
       ok: false,
       message: 'Cash already has a live item: "Item a". Park it, retire it or mark it done first.',
@@ -56,20 +67,64 @@ describe("rule 1: one live item per track", () => {
   });
 
   it("an empty track accepts a live item", () => {
-    expect(checkCanGoLive([live("b", "build")], "cash", "new")).toEqual({ ok: true });
+    expect(checkCanGoLive([live("b", BUILD)], CASH, "Cash", "new")).toEqual({ ok: true });
   });
 
   it("parked, retired and done items don't occupy the slot", () => {
     const items: ItemFacts[] = [
-      { id: "p", track: "cash", status: "parked" },
-      { id: "r", track: "cash", status: "retired" },
-      { id: "d", track: "cash", status: "done" },
+      { id: "p", track_id: CASH, status: "parked" },
+      { id: "r", track_id: CASH, status: "retired" },
+      { id: "d", track_id: CASH, status: "done" },
     ];
-    expect(checkCanGoLive(items, "cash", "new").ok).toBe(true);
+    expect(checkCanGoLive(items, CASH, "Cash", "new").ok).toBe(true);
   });
 
   it("an item doesn't block itself (re-saving the live item is fine)", () => {
-    expect(checkCanGoLive([live("a", "cash")], "cash", "a").ok).toBe(true);
+    expect(checkCanGoLive([live("a", CASH)], CASH, "Cash", "a").ok).toBe(true);
+  });
+
+  it("two tracks with the same name are still different slots", () => {
+    expect(checkCanGoLive([live("a", "old-cash")], "new-cash", "Cash", "new").ok).toBe(true);
+  });
+});
+
+describe("tracks: the active-track cap, names, archiving (v2 §3.1, §4.5)", () => {
+  it("adding a track beyond the cap is refused with a friendly message", () => {
+    const result = checkTrackCap(4, 4);
+    expect(result).toEqual({
+      ok: false,
+      message: "You have 4 active tracks, the most your settings allow (4). Archive one first, or raise the limit in Settings.",
+    });
+    expect(checkTrackCap(3, 4).ok).toBe(true);
+    expect(checkTrackCap(1, 1).ok).toBe(false);
+  });
+
+  it("the cap can't drop below what's active, and stays within 1–6", () => {
+    expect(checkCapChange(3, 4).ok).toBe(false);
+    expect(checkCapChange(4, 4).ok).toBe(true);
+    expect(checkCapChange(0, 0).ok).toBe(false);
+    expect(checkCapChange(7, 2).ok).toBe(false);
+  });
+
+  it("two active tracks can't share a name (case-insensitive), except a track with itself", () => {
+    const active = [{ id: CASH, name: "Cash" }];
+    expect(checkTrackName("cash", active).ok).toBe(false);
+    expect(checkTrackName(" CASH ", active).ok).toBe(false);
+    expect(checkTrackName("Cash", active, CASH).ok).toBe(true);
+    expect(checkTrackName("Family business", active).ok).toBe(true);
+  });
+
+  it("a name needs 2 to 40 characters", () => {
+    expect(checkTrackName("A", []).ok).toBe(false);
+    expect(checkTrackName("  ", []).ok).toBe(false);
+    expect(checkTrackName("x".repeat(41), []).ok).toBe(false);
+    expect(checkTrackName("Ok", []).ok).toBe(true);
+  });
+
+  it("archiving needs a reason", () => {
+    expect(checkArchive("").ok).toBe(false);
+    expect(checkArchive("  ").ok).toBe(false);
+    expect(checkArchive("Paused for the winter").ok).toBe(true);
   });
 });
 
@@ -123,17 +178,18 @@ describe("rule 3: plan validation rejects vague actions", () => {
   });
 });
 
-describe("6-week bets", () => {
+describe("6-week bets (any track with runs_bets on)", () => {
   it("a new bet's gate is 42 days out", () => {
     expect(cycleEndsOn(TODAY)).toBe("2026-11-07");
   });
 
-  it("a build item needs gates written on day one", () => {
-    expect(checkBuildGates("").ok).toBe(false);
-    expect(checkBuildGates("Continue if 3 people pay. Kill if nobody replies.").ok).toBe(true);
+  it("a live item in a bets track needs gates written on day one", () => {
+    expect(checkBetGates("").ok).toBe(false);
+    expect(checkBetGates("  \n ").ok).toBe(false);
+    expect(checkBetGates("Continue if 3 people pay. Kill if nobody replies.").ok).toBe(true);
   });
 
-  const bet = live("bet", "build", { cycle_ends_on: TODAY });
+  const bet = live("bet", BUILD, { cycle_ends_on: TODAY, runs_bets: true });
 
   it("a live bet is past its gate on and after the gate date", () => {
     expect(isPastGate(bet, "2026-09-25")).toBe(false);
@@ -141,9 +197,10 @@ describe("6-week bets", () => {
     expect(isPastGate(bet, "2026-10-01")).toBe(true);
   });
 
-  it("only live build items have gates", () => {
-    expect(isPastGate({ ...bet, track: "cash" }, TODAY)).toBe(false);
+  it("only live items in a bets track have gates, whatever the track is called", () => {
+    expect(isPastGate({ ...bet, runs_bets: false }, TODAY)).toBe(false);
     expect(isPastGate({ ...bet, status: "parked" }, TODAY)).toBe(false);
+    expect(isPastGate(live("fam", FAMILY, { cycle_ends_on: TODAY, runs_bets: true }), TODAY)).toBe(true);
   });
 
   it("a bet at its gate can't be parked, finished or retired around the gate review", () => {

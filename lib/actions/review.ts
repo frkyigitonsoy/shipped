@@ -16,7 +16,7 @@ import { z } from "zod";
 import { dbFailure } from "@/lib/db-errors";
 import { changePlan, checkPlanInput, insertPlan, type PlanInput } from "@/lib/plans";
 import { refreshAll } from "@/lib/refresh";
-import { TRACK_LABELS, TRACKS, type Track } from "@/lib/rules";
+import { loadActiveTracks } from "@/lib/tracks";
 import { firstIssue, formToObject, localDateField, localTimeField, optionalText, requiredText } from "@/lib/schemas";
 import { addDays, reviewWeekOf, type LocalDate } from "@/lib/time";
 import { findViewer, type Viewer } from "@/lib/viewer";
@@ -24,7 +24,8 @@ import type { Json } from "@/lib/supabase/database.types";
 import { fail, type FormState } from "./result";
 
 export type WoopEntry = { wish: string; outcome: string; obstacle: string; plan_id: string | null };
-export type Woop = Partial<Record<Track, WoopEntry>>;
+/** Keyed by track id (v1 used "cash"/"build"/"signal"; 0003_v2.sql re-keyed old reviews). */
+export type Woop = Partial<Record<string, WoopEntry>>;
 
 const REVIEW_STEPS = 6;
 
@@ -86,8 +87,10 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
     // Pass 1: check every track first, writing nothing. If Build's plan is too
     // vague, Cash's plan must not have been saved already: resubmitting would
     // then create it a second time (with a second reminder).
-    const checked: { track: Track; w: z.infer<typeof woopTrackSchema>; planInput: PlanInput }[] = [];
-    for (const track of TRACKS) {
+    const checked: { track: string; label: string; w: z.infer<typeof woopTrackSchema>; planInput: PlanInput }[] = [];
+    for (const t of await loadActiveTracks(viewer)) {
+      const track = t.id;
+      const label = t.name;
       if (fields[`${track}_present`] !== "1") continue; // no live item in this track: nothing to plan
       const parsed = woopTrackSchema.safeParse({
         wish: fields[`${track}_wish`],
@@ -98,7 +101,7 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
         plan_place: fields[`${track}_plan_place`],
         plan_action: fields[`${track}_plan_action`],
       });
-      if (!parsed.success) return fail(`${TRACK_LABELS[track]}: ${firstIssue(parsed.error)}`);
+      if (!parsed.success) return fail(`${label}: ${firstIssue(parsed.error)}`);
       const w = parsed.data;
       const planInput: PlanInput = {
         date: w.plan_date,
@@ -108,19 +111,19 @@ export async function saveReviewStep(_prev: FormState, form: FormData): Promise<
         item_id: fields[`${track}_item_id`] || null,
       };
       const plan = checkPlanInput(viewer, planInput);
-      if (!plan.ok) return fail(`${TRACK_LABELS[track]} plan: ${plan.message}`);
-      checked.push({ track, w, planInput });
+      if (!plan.ok) return fail(`${label} plan: ${plan.message}`);
+      checked.push({ track, label, w, planInput });
     }
 
     // Pass 2: write. Re-saving this step edits a track's plan instead of adding
     // a second one. If a write fails halfway, save what was created so far, so a
     // retry finds those plan ids and edits them rather than duplicating them.
-    for (const { track, w, planInput } of checked) {
+    for (const { track, label, w, planInput } of checked) {
       let planId = woop[track]?.plan_id ?? null;
       const result = planId ? await changePlan(viewer, planId, planInput) : await insertPlan(viewer, planInput);
       if (!result.ok) {
         await persist({ woop: woop as Json });
-        return fail(`${TRACK_LABELS[track]} plan: ${result.message}`);
+        return fail(`${label} plan: ${result.message}`);
       }
       if (!planId && "id" in result.data) planId = result.data.id;
       woop[track] = { wish: w.wish, outcome: w.outcome, obstacle: w.obstacle, plan_id: planId };

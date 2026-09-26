@@ -35,7 +35,7 @@ export async function composePartnerEmail(
       .eq("user_id", user.user_id)
       .gte("entry_date", weekStart)
       .lte("entry_date", addDays(weekStart, 6)),
-    db.from("items").select("track, title, cycle_ends_on").eq("user_id", user.user_id).eq("status", "live"),
+    db.from("items").select("track_id, title, cycle_ends_on").eq("user_id", user.user_id).eq("status", "live"),
     // "Next week" = the Monday-to-Sunday after the week being summarised.
     db
       .from("plans")
@@ -52,6 +52,13 @@ export async function composePartnerEmail(
       .gte("updated_at", weekFrom)
       .lt("updated_at", weekTo),
   ]);
+  const { data: tracks } = await db
+    .from("tracks")
+    .select("id, name, runs_bets")
+    .eq("user_id", user.user_id)
+    .eq("status", "active")
+    .order("position");
+  const liveItems = live.data ?? [];
 
   const input: PartnerEmailInput = {
     ownerName: user.display_name,
@@ -59,7 +66,10 @@ export async function composePartnerEmail(
     timeZone: tz,
     reviewCompleted: Boolean(review.data?.completed_at),
     entries: entries.data ?? [],
-    liveItems: live.data ?? [],
+    tracks: (tracks ?? []).map((t) => {
+      const item = liveItems.find((i) => i.track_id === t.id);
+      return { name: t.name, live: item ? { title: item.title, cycle_ends_on: t.runs_bets ? item.cycle_ends_on : null } : null };
+    }),
     nextWeekPlans: plans.data ?? [],
     gateDecisions: (gates.data ?? []).filter(
       (g): g is { title: string; gate_decision: "continue" | "kill"; gate_note: string | null } =>

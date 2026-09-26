@@ -5,7 +5,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { BUILD_CYCLE_DAYS, isPastGate } from "@/lib/rules";
+import { BET_CYCLE_DAYS, isPastGate } from "@/lib/rules";
 import { addDays, daysBetween, formatLocalDate } from "@/lib/time";
 import { safeNext } from "@/lib/safe-next";
 import { getViewer } from "@/lib/viewer";
@@ -23,13 +23,13 @@ export default async function GatePage({ params, searchParams }: PageProps<"/tra
 
   const { data: item } = await supabase
     .from("items")
-    .select("id, track, status, title, why, gates, cycle_ends_on, gate_decision, gate_note")
+    .select("id, track_id, status, title, why, gates, cycle_ends_on, gate_decision, gate_note, tracks(runs_bets)")
     .eq("id", id)
     .maybeSingle();
-  if (!item || item.track !== "build") notFound();
+  if (!item || !item.tracks?.runs_bets) notFound();
 
-  const due = isPastGate(item, today);
-  const started = item.cycle_ends_on ? addDays(item.cycle_ends_on, -BUILD_CYCLE_DAYS) : null;
+  const due = isPastGate({ ...item, runs_bets: true }, today);
+  const started = item.cycle_ends_on ? addDays(item.cycle_ends_on, -BET_CYCLE_DAYS) : null;
 
   return (
     <>

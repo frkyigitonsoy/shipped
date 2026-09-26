@@ -8,6 +8,7 @@
  * match. Users may update their own *unsent* notification rows; sent ones are history.
  */
 import { dbFailure } from "@/lib/db-errors";
+import { checkCapChange } from "@/lib/rules";
 import { refreshAll } from "@/lib/refresh";
 import { DAY_REMINDER_TIME, dateFromKey } from "@/lib/schedule";
 import { firstIssue, formToObject, settingsSchema } from "@/lib/schemas";
@@ -23,6 +24,10 @@ export async function saveSettings(_prev: FormState, form: FormData): Promise<Fo
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const s = parsed.data;
 
+  const { count: activeCount } = await viewer.supabase.from("tracks").select("*", { count: "exact", head: true }).eq("status", "active");
+  const cap = checkCapChange(s.max_active_tracks, activeCount ?? 0);
+  if (!cap.ok) return cap;
+
   const { error } = await viewer.supabase
     .from("settings")
     .update({
@@ -35,6 +40,7 @@ export async function saveSettings(_prev: FormState, form: FormData): Promise<Fo
       partner_name: s.partner_name ?? null,
       partner_email: s.partner_email ?? null,
       forgiveness_line: s.forgiveness_line,
+      max_active_tracks: s.max_active_tracks,
     })
     .eq("user_id", viewer.userId);
   if (error) return dbFailure("saveSettings", error);

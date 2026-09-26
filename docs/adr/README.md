@@ -28,3 +28,5 @@ ADRs are never deleted. If a decision changes, write a new ADR that "supersedes"
 | [0012](0012-testing-strategy.md) | Testing strategy: what is tested and what is not | Accepted |
 | [0013](0013-deploy-with-vercel-cli.md) | Deploying with the Vercel CLI from this folder | Accepted |
 | [0014](0014-data-model-additions.md) | Additions to the spec's data model | Accepted |
+| [0015](0015-tracks-as-data.md) | Tracks become rows, not a fixed list | Accepted |
+| [0016](0016-steps-blocks-ramp.md) | Steps, focused blocks and the ramp | Accepted |

@@ -5,7 +5,6 @@
  */
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/ui";
-import { TRACK_LABELS } from "@/lib/rules";
 import { addDays, formatLocalDate, mondayOf } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 import { LogForm } from "./LogForm";
@@ -20,16 +19,18 @@ export default async function LogPage({ searchParams }: PageProps<"/log">) {
   const params = await searchParams;
   // The freeze protocol's "Log it" sends the 10-minute step here as a starting point.
   const prefill = typeof params.moved === "string" ? params.moved.slice(0, 1000) : undefined;
+  // A finished step or block also says which item it was for.
+  const prefillItem = typeof params.item === "string" && /^[0-9a-f-]{36}$/i.test(params.item) ? params.item : undefined;
 
   const [{ data: entries }, { data: items }] = await Promise.all([
     supabase
       .from("log_entries")
-      .select("id, entry_date, moved_forward, learned, first_step, items(title, track)")
+      .select("id, entry_date, moved_forward, learned, first_step, items(title, tracks(name))")
       .order("entry_date", { ascending: false })
       .order("created_at", { ascending: false })
       // One more than we show: if it comes back, the oldest week was cut off (see below).
       .limit(SHOWN_ENTRIES + 1),
-    supabase.from("items").select("id, title").eq("status", "live").order("track"),
+    supabase.from("items").select("id, title").eq("status", "live").order("title"),
   ]);
 
   // Group by the Monday of each entry's week (weeks run Monday to Sunday).
@@ -48,7 +49,7 @@ export default async function LogPage({ searchParams }: PageProps<"/log">) {
   return (
     <>
       <PageHeader title="Log" subtitle="Three lines: what moved, what you learned, what's next." />
-      <LogForm items={items ?? []} prefill={prefill} />
+      <LogForm items={items ?? []} prefill={prefill} prefillItem={prefillItem} />
 
       <div className="mt-10">
         {weeks.size === 0 ? (
@@ -75,7 +76,8 @@ export default async function LogPage({ searchParams }: PageProps<"/log">) {
                       {e.first_step ? <p className="text-sm text-ink-2">Next: {e.first_step}</p> : null}
                       {e.items ? (
                         <p className="text-xs text-ink-3">
-                          {TRACK_LABELS[e.items.track]} · {e.items.title}
+                          {e.items.tracks ? `${e.items.tracks.name} · ` : ""}
+                          {e.items.title}
                         </p>
                       ) : null}
                     </div>

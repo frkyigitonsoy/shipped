@@ -25,6 +25,7 @@ import { requireEnv } from "@/lib/env";
 import { PARTNER_EMAIL_TIME, composePartnerEmail } from "@/lib/partner-email";
 import { ensurePushConfigured, sendPush } from "@/lib/push";
 import {
+  blockIdFromKey,
   buildDailyNotifications,
   itemRefFromKey,
   morningBody,
@@ -33,6 +34,7 @@ import {
   skipReason,
   timerSourceFromKey,
   type NewNotification,
+  type ScheduleItem,
 } from "@/lib/schedule";
 import { createServiceClient } from "@/lib/supabase/service";
 import { dayBounds, localDate, localDayOfWeek, localTime, reviewWeekOf } from "@/lib/time";
@@ -87,20 +89,22 @@ export async function POST(request: Request): Promise<Response> {
     // -------------------------------------------------------------------------
     // Step 1: MATERIALISE today's recurring reminders, for every user.
     // -------------------------------------------------------------------------
-    const [{ data: allSettings, error: sErr }, { data: items, error: iErr }] = await Promise.all([
+    const [{ data: allSettings, error: sErr }, { data: itemRows, error: iErr }] = await Promise.all([
       db.from("settings").select("user_id, timezone, morning_time, evening_time, review_dow, review_time, partner_email, display_name"),
       // Only items that can produce a reminder: live bets (gate day) and parked items (review day).
-      db.from("items").select("id, user_id, track, status, title, cycle_ends_on, review_on").in("status", ["live", "parked"]),
+      // Whether an item is a bet comes from its track row (v2: tracks are data).
+      db.from("items").select("id, user_id, status, title, cycle_ends_on, review_on, tracks(runs_bets)").in("status", ["live", "parked"]),
     ]);
     if (sErr) throw sErr;
     if (iErr) throw iErr;
+    const items: ScheduleItem[] = (itemRows ?? []).map(({ tracks, ...i }) => ({ ...i, runs_bets: tracks?.runs_bets ?? false }));
     const settingsByUser = new Map((allSettings ?? []).map((s) => [s.user_id, s]));
 
     const wanted: NewNotification[] = [];
     for (const s of allSettings ?? []) {
       // One user's bad data must never stop everyone else's reminders.
       try {
-        wanted.push(...buildDailyNotifications(s, items ?? [], now));
+        wanted.push(...buildDailyNotifications(s, items, now));
       } catch (err) {
         console.error(`[tick] materialise failed for user ${s.user_id}:`, err);
       }
@@ -138,14 +142,16 @@ export async function POST(request: Request): Promise<Response> {
       // A 10-minute timer belongs to a stuck session or to a plan ("Start 10 minutes").
       const timerIds = fresh.map((r) => timerSourceFromKey(r.dedupe_key)).filter((id): id is string => id !== null);
       const planLikeIds = [...new Set([...planIds, ...timerIds])];
-      const itemsById = new Map((items ?? []).map((i) => [i.id, i]));
+      const blockIds = fresh.map((r) => blockIdFromKey(r.dedupe_key)).filter((id): id is string => id !== null);
+      const itemsById = new Map(items.map((i) => [i.id, i]));
 
-      const [subsRes, plansRes, stuckRes] = await Promise.all([
+      const [subsRes, plansRes, stuckRes, blocksRes] = await Promise.all([
         db.from("push_subscriptions").select("id, user_id, endpoint, p256dh, auth").in("user_id", userIds),
         planLikeIds.length > 0 ? db.from("plans").select("id, done_at").in("id", planLikeIds) : Promise.resolve({ data: [], error: null }),
         timerIds.length > 0 ? db.from("stuck_events").select("id, finished").in("id", timerIds) : Promise.resolve({ data: [], error: null }),
+        blockIds.length > 0 ? db.from("blocks").select("id, ended_at").in("id", blockIds) : Promise.resolve({ data: [], error: null }),
       ]);
-      const lookupError = subsRes.error ?? plansRes.error ?? stuckRes.error;
+      const lookupError = subsRes.error ?? plansRes.error ?? stuckRes.error ?? blocksRes.error;
       if (lookupError) {
         // These rows are already claimed. Record the real cause instead of
         // guessing ("no devices", or sending a reminder for a finished plan).
@@ -156,6 +162,7 @@ export async function POST(request: Request): Promise<Response> {
       const subs = subsRes.data ?? [];
       const planDone = new Map((plansRes.data ?? []).map((p) => [p.id, p.done_at !== null]));
       const stuckClosed = new Map((stuckRes.data ?? []).map((e) => [e.id, e.finished !== null]));
+      const blockEnded = new Map((blocksRes.data ?? []).map((b) => [b.id, b.ended_at !== null]));
       const goneSubscriptions: string[] = [];
 
       await Promise.all(
@@ -170,6 +177,7 @@ export async function POST(request: Request): Promise<Response> {
             settings,
             planDone: planDone.get(planIdFromKey(row.dedupe_key) ?? ""),
             timerClosed: stuckClosed.get(timerSource) ?? planDone.get(timerSource) ?? false,
+            blockEnded: blockEnded.get(blockIdFromKey(row.dedupe_key) ?? "") ?? false,
             item: itemsById.get(itemRefFromKey(row.dedupe_key)?.itemId ?? "") ?? null,
           });
           if (skip) {

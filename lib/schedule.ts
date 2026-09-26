@@ -21,7 +21,8 @@ export type NotificationKind =
   | "plan"
   | "stuck_timer"
   | "gate_due"
-  | "park_review";
+  | "park_review"
+  | "block_timer";
 
 /** A row ready to insert into public.notifications (the database fills id, sent_at, error). */
 export type NewNotification = {
@@ -48,7 +49,8 @@ export type UserSchedule = {
 export type ScheduleItem = {
   id: string;
   user_id: string;
-  track: "cash" | "build" | "signal";
+  /** Does the item's track run 6-week bets? (Gate reminders are for bets only.) */
+  runs_bets: boolean;
   status: "live" | "parked" | "retired" | "done";
   title: string;
   cycle_ends_on: LocalDate | null;
@@ -84,6 +86,8 @@ export const COPY = {
   stuckTimer: "10 minutes done. Log what moved, or go another 10.",
   gateDue: "Your 6-week bet reached its gate. Decide: continue or kill.",
   parkReview: (title: string) => `Parked item up for review: ${title}.`,
+  blockTitle: "Block done",
+  blockBody: "Log what moved?",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -101,6 +105,7 @@ export const dedupeKey = {
   // The date is part of the key: if the bet continues, its *next* gate is a new notification.
   gateDue: (itemId: string, cycleEndsOn: LocalDate) => `gate_due:${itemId}:${cycleEndsOn}`,
   parkReview: (itemId: string, reviewOn: LocalDate) => `park_review:${itemId}:${reviewOn}`,
+  block: (blockId: string) => `block_timer:${blockId}`,
 };
 
 // ---------------------------------------------------------------------------
@@ -157,7 +162,7 @@ export function buildDailyNotifications(settings: UserSchedule, items: ScheduleI
   for (const item of items) {
     if (item.user_id !== settings.user_id) continue;
 
-    if (item.track === "build" && item.status === "live" && item.cycle_ends_on === today) {
+    if (item.runs_bets && item.status === "live" && item.cycle_ends_on === today) {
       rows.push({
         ...base,
         kind: "gate_due",
@@ -227,6 +232,19 @@ export function timerNotification(userId: string, sourceId: string, startedAt: D
   };
 }
 
+/** "Block done. Log what moved?", created when a block starts (v2 §3.3). */
+export function blockTimerNotification(userId: string, blockId: string, startedAt: Date, plannedMinutes: number): NewNotification {
+  return {
+    user_id: userId,
+    kind: "block_timer",
+    dedupe_key: dedupeKey.block(blockId),
+    fire_at: new Date(startedAt.getTime() + plannedMinutes * 60_000).toISOString(),
+    title: COPY.blockTitle,
+    body: COPY.blockBody,
+    url: `/blocks/${blockId}`,
+  };
+}
+
 /** The morning message: today's first plan, or a nudge to write one. */
 export function morningBody(firstPlanToday: PlanFacts | null | undefined, timeZone: string): string {
   return firstPlanToday ? planSentence(firstPlanToday, timeZone) : COPY.morningNoPlan;
@@ -249,6 +267,11 @@ export function timerSourceFromKey(dedupe: string): string | null {
   return dedupe.startsWith("stuck_timer:") ? (dedupe.split(":")[1] ?? null) : null;
 }
 
+/** "block_timer:<blockId>" -> "<blockId>". */
+export function blockIdFromKey(dedupe: string): string | null {
+  return dedupe.startsWith("block_timer:") ? dedupe.slice("block_timer:".length) : null;
+}
+
 /** "gate_due:<itemId>:<date>" / "park_review:<itemId>:<date>" -> { itemId, date }. */
 export function itemRefFromKey(dedupe: string): { itemId: string; date: LocalDate } | null {
   const m = /^(?:gate_due|park_review):([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(dedupe);
@@ -267,8 +290,10 @@ export type SkipContext = {
   planDone?: boolean;
   /** 10-minute timers: has the session (or plan) behind it been closed? */
   timerClosed?: boolean;
+  /** block timers: was the block already finished or stopped? */
+  blockEnded?: boolean;
   /** gate and park reminders: the item as it is now (null = no longer live or parked). */
-  item?: Pick<ScheduleItem, "track" | "status" | "cycle_ends_on" | "review_on"> | null;
+  item?: Pick<ScheduleItem, "runs_bets" | "status" | "cycle_ends_on" | "review_on"> | null;
 };
 
 /**
@@ -280,6 +305,7 @@ export type SkipContext = {
 export function skipReason(row: { kind: string; fire_at: string; dedupe_key: string }, context: SkipContext): string | null {
   if (row.kind === "plan" && context.planDone) return "skipped: plan already done";
   if (row.kind === "stuck_timer" && context.timerClosed) return "skipped: timer stopped";
+  if (row.kind === "block_timer" && context.blockEnded) return "skipped: block already finished";
   if (row.kind === "review" && context.settings) {
     const dow = localDayOfWeek(new Date(row.fire_at), context.settings.timezone);
     if (dow !== context.settings.review_dow) return "skipped: review day changed";
@@ -289,7 +315,7 @@ export function skipReason(row: { kind: string; fire_at: string; dedupe_key: str
     const it = context.item;
     // Only remind about the gate if the bet is still live with *this* gate date
     // (continue moves the date; kill retires it).
-    if (row.kind === "gate_due" && !(it && it.track === "build" && it.status === "live" && it.cycle_ends_on === ref?.date)) {
+    if (row.kind === "gate_due" && !(it && it.runs_bets && it.status === "live" && it.cycle_ends_on === ref?.date)) {
       return "skipped: gate already decided";
     }
     // Only remind about a parked item if it's still parked for review *today*.
