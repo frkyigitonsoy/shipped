@@ -43,6 +43,7 @@ export async function draftReview(week: string): Promise<ActionResult<{ draft: R
   if (!viewer) return fail(NOT_LOGGED_IN);
   const w = validWeek(viewer, week);
   if (!w) return fail("That week can't be reviewed from here.");
+  const deadlineAt = Date.now() + 55_000; // the review page allows 60 s
   const id = await reviewId(viewer, w);
   if (!id) return fail("Couldn't open this week's review. Try again.");
 
@@ -79,6 +80,7 @@ export async function draftReview(week: string): Promise<ActionResult<{ draft: R
       schema: reviewOutputSchema,
       timeoutMs: TIMEOUTS.smart,
       maxTokens: 6_000,
+      deadlineAt,
       validate: (out) => {
         const checked = checkReviewDraft(out, stats, { texts, planIds });
         return checked.ok ? null : checked.reason;

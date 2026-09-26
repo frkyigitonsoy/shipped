@@ -11,7 +11,7 @@ import { refreshAll } from "@/lib/refresh";
 import { editStepSchema, firstIssue, formToObject, moveSchema, newStepSchema, stepIdSchema } from "@/lib/schemas";
 import { appendSteps, completeStepCore } from "@/lib/steps";
 import { findViewer } from "@/lib/viewer";
-import { fail, ok, type FormState } from "./result";
+import { fail, ok, type ActionResult, type FormState } from "./result";
 
 const NOT_LOGGED_IN = "You've been logged out. Log in again and retry.";
 
@@ -68,6 +68,17 @@ export async function completeStep(_prev: FormState<{ text: string; itemId: stri
   const viewer = await findViewer();
   if (!viewer) return fail(NOT_LOGGED_IN);
   const parsed = stepIdSchema.safeParse(formToObject(form));
+  if (!parsed.success) return fail(firstIssue(parsed.error));
+  const result = await completeStepCore(viewer, parsed.data.id);
+  if (result.ok) refreshAll();
+  return result;
+}
+
+/** The same, called from a button (so the list, which stays on screen, gets the answer). */
+export async function markStepDone(id: string): Promise<ActionResult<{ text: string; itemId: string }>> {
+  const viewer = await findViewer();
+  if (!viewer) return fail(NOT_LOGGED_IN);
+  const parsed = stepIdSchema.safeParse({ id });
   if (!parsed.success) return fail(firstIssue(parsed.error));
   const result = await completeStepCore(viewer, parsed.data.id);
   if (result.ok) refreshAll();

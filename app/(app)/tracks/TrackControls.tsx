@@ -92,6 +92,12 @@ export function AddTrackButton({ atCap, cap, active }: { atCap: boolean; cap: nu
 export function TrackMenu({ track, first, last }: { track: TrackSummary; first: boolean; last: boolean }) {
   const [open, setOpen] = useState<"edit" | "archive" | null>(null);
   const [bets, setBets] = useState(track.runs_bets);
+  // A closing dialog fires its close event a moment later; only let each sheet
+  // close itself, or opening "archive" from "edit" would be undone at once.
+  const closeIf = (which: "edit" | "archive") => () => {
+    setOpen((current) => (current === which ? null : current));
+    setBets(track.runs_bets);
+  };
   const close = () => {
     setOpen(null);
     setBets(track.runs_bets);
@@ -106,7 +112,7 @@ export function TrackMenu({ track, first, last }: { track: TrackSummary; first: 
         Edit
       </Button>
 
-      <Sheet open={open === "edit"} onClose={close} title={`Edit “${track.name}”`}>
+      <Sheet open={open === "edit"} onClose={closeIf("edit")} title={`Edit “${track.name}”`}>
         <ActionForm action={updateTrack} onSuccess={close} actions={<SubmitButton>Save</SubmitButton>}>
           <input type="hidden" name="id" value={track.id} />
           <Field label="Name" htmlFor="name">
@@ -133,7 +139,7 @@ export function TrackMenu({ track, first, last }: { track: TrackSummary; first: 
         </div>
       </Sheet>
 
-      <Sheet open={open === "archive"} onClose={close} title={`Archive “${track.name}”`}>
+      <Sheet open={open === "archive"} onClose={closeIf("archive")} title={`Archive “${track.name}”`}>
         <ActionForm action={archiveTrack} onSuccess={close} actions={<SubmitButton>Archive track</SubmitButton>}>
           <input type="hidden" name="id" value={track.id} />
           <p className="text-[15px] leading-relaxed text-ink-2">

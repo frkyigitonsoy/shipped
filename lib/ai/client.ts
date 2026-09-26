@@ -112,6 +112,11 @@ export type ClaudeCall<T> = {
   retryInvalid?: boolean;
   /** Feature-specific checks beyond the schema; return a reason to reject, or null. */
   validate?: (data: T) => string | null;
+  /**
+   * Epoch ms by which the call must be over (the request's own time limit).
+   * Attempts are shortened to fit, and the retry is skipped if it can't.
+   */
+  deadlineAt?: number;
 };
 
 let client: Anthropic | null = null;
@@ -139,6 +144,12 @@ export async function callClaude<T>(ctx: AiContext, call: ClaudeCall<T>): Promis
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const started = Date.now();
+    const timeout = call.deadlineAt ? Math.min(call.timeoutMs, call.deadlineAt - started - 1_000) : call.timeoutMs;
+    if (timeout < 3_000) {
+      // No time left for a useful attempt inside the request's limit: fall back now.
+      if (attempt === 1) await logCall(ctx, { feature: call.feature, model: call.model.id, ok: false, error: "no time left" });
+      return { ok: false, reason: attempt === 1 ? "error" : "invalid", message: attempt === 1 ? "timeout" : lastProblem };
+    }
     try {
       const response = await anthropic(key).messages.create(
         {
@@ -150,7 +161,7 @@ export async function callClaude<T>(ctx: AiContext, call: ClaudeCall<T>): Promis
           output_config: call.model.acceptsEffort ? { format, effort: "medium" } : { format },
           ...(call.model.acceptsTemperature && call.temperature !== undefined ? { temperature: call.temperature } : {}),
         },
-        { timeout: call.timeoutMs },
+        { timeout },
       );
       const usd = claudeUsd(call.model, response.usage);
       totalUsd += usd;

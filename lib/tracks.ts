@@ -104,18 +104,24 @@ export async function archiveTrackCore(viewer: Viewer, id: string, reason: strin
 
 /** Add a track (up to the cap; the picker may archive one in the same step). */
 export async function createTrackCore(viewer: Viewer, input: z.infer<typeof newTrackSchema>): Promise<ActionResult<{ id: string }>> {
-  // Full? The picker lets you archive one in the same step.
-  if (input.archive_id) {
-    const archived = await archiveTrackCore(viewer, input.archive_id, input.archive_reason ?? "");
-    if (!archived.ok) return archived;
-  }
-
+  // Check everything first, as if the picked track were already archived, so a
+  // refused name never leaves that track archived for nothing.
   const tracks = await loadTracks(viewer);
-  const active = tracks.filter((t) => t.status === "active");
+  const active = tracks.filter((t) => t.status === "active" && t.id !== input.archive_id);
   const cap = checkTrackCap(active.length, viewer.settings.max_active_tracks);
   if (!cap.ok) return cap;
   const name = checkTrackName(input.name, active);
   if (!name.ok) return name;
+  if (input.archive_id) {
+    const reason = checkArchive(input.archive_reason);
+    if (!reason.ok) return reason;
+  }
+
+  // Full? The picker archives one in the same step.
+  if (input.archive_id) {
+    const archived = await archiveTrackCore(viewer, input.archive_id, input.archive_reason ?? "");
+    if (!archived.ok) return archived;
+  }
 
   const position = Math.max(-1, ...active.map((t) => t.position)) + 1;
   const { data, error } = await viewer.supabase

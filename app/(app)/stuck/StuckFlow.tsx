@@ -241,7 +241,14 @@ export function StuckFlow({ forgiveness, active, items }: { forgiveness: string;
 
   // --- 4. The coach's three options ----------------------------------------------
   if (!writeOwn && coach === null) {
-    return <p className="py-16 text-center text-ink-2">Finding a way in…</p>;
+    return (
+      <div className="flex flex-col items-center gap-4 py-12">
+        <p className="text-center text-ink-2">Finding a way in…</p>
+        <Button variant="quiet" onClick={() => setWriteOwn(true)}>
+          Write my own
+        </Button>
+      </div>
+    );
   }
   if (!writeOwn && coach?.kind === "coach") {
     return (

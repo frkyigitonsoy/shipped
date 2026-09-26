@@ -10,6 +10,10 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **ADR (Architecture Decision Record).** A short document recording one real decision: context, options, choice, consequences, and what would make us change our minds. See `docs/adr/`.
 
+**AI budget.** `MAX_AI_USD_PER_DAY` (default $1): before every AI or speech-to-text call, today's spend in `ai_calls` is summed; at the ceiling the call is skipped and the feature falls back to the manual way until your local midnight.
+
+**AI call log (ai_calls).** One row per call to a model or to speech-to-text: feature, model, tokens or audio seconds, cost in dollars, time taken, ok or the error. The daily budget sums it; Settings → AI shows it.
+
 **Anon key / publishable key.** The Supabase key that is *meant* to be public: it's shipped to the browser. It identifies the project, not a user. Row-level security decides what each request may see. Supabase now calls it the *publishable key* (`sb_publishable_…`); we keep the spec's variable name `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 
 **apple-touch-icon.** The icon iOS uses when you add a site to the Home Screen (it ignores the manifest's icons when this exists). Ours is `public/icons/apple-touch-icon.png`, 180×180.
@@ -24,7 +28,11 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Authorization header / Bearer token.** The `Authorization` HTTP header is how a request carries its credentials. `Bearer <token>` means "whoever bears this token may pass". pg_cron sends `Authorization: Bearer <TICK_SECRET>`, and `/api/tick` compares it with its own copy of the secret.
 
+**Block (focused block).** A timed stretch of work on one track's live item: 25, 50 or 90 minutes. Finishing marks it completed (it counts for the ramp); stopping early saves it without judgement. A push arrives when the time is up.
+
 **Build.** `next build` turns the source code into optimised files ready to serve; Vercel runs it on every deploy. "The build fails" means this step stops with an error, e.g. when a `server-only` file is imported into browser code.
+
+**Capture.** Saying (or typing) what's on your mind, which Shipped turns into proposals to accept one by one. Audio is transcribed in memory and never stored (ADR 0018).
 
 **CDN / caching (`Cache-Control`).** A CDN (content delivery network) keeps copies of responses close to users to serve them faster. The `Cache-Control` header tells it (and the browser) what it may keep. Responses that set login cookies are marked "don't cache" (`proxy.ts`), and `/sw.js` is sent with `no-cache` (`next.config.ts`) so phones always get the latest worker.
 
@@ -38,9 +46,15 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Column-level grant.** A grant limited to certain columns. `grant update (fire_at, title, body, url) on notifications to authenticated` lets users move an unsent reminder but never touch `sent_at` or `error`.
 
+**Compose step.** The part of the scheduler (v2) that writes AI wording for the next few morning, plan and evening notifications, a few minutes before they're due. Sending never waits for it (ADR 0021).
+
 **Composite foreign key.** A foreign key made of two columns, e.g. `(item_id, user_id) references items (id, user_id)`: the referenced row must match *both*. We use it so a plan can only point at an item owned by the same user.
 
+**Context pack.** The compact picture of your current state given to the model with a request: tracks, live items and their next steps, the week's plans, the last 7 days of log lines. Ids and short texts only; never emails, devices or secrets.
+
 **Cookie.** A small named value a website asks the browser to store and send back with every request to that site. Your login lives in cookies: `proxy.ts` and `lib/supabase/server.ts` read them, and `proxy.ts` writes refreshed ones back. On iPhone, a Home Screen app has its own cookie storage, separate from Safari's, which is why login uses a typed code (ADR 0004).
+
+**Copilot (review copilot).** The draft of your week on step 1 of the review: a summary, patterns (after about two weeks of data), notes on next week's plans, a ramp note and a partner email. Every number in it comes from code (ADR 0020).
 
 **Cron / cron expression.** A schedule written as five fields (minute, hour, day of month, month, weekday). `* * * * *` means "every minute".
 
@@ -60,6 +74,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Deployment Protection (Vercel).** Vercel can put a login in front of deployments. By default it protects each deployment's own URL but not the production domain, which is why pg_cron must call the production domain.
 
+**Distress guard.** In the stuck coach: a Turkish/English phrase check in code, plus the model's own flag. If your words sound heavier than a stuck task, you get a short, warm note and 112 for immediate danger instead of task options.
+
 **DST (daylight saving time).** Moving clocks forward in spring and back in autumn. Turkey doesn't do it (Istanbul is UTC+3 all year), but the code handles it for zones that do.
 
 **Dynamic route (`[id]`).** A folder name in square brackets matches any value in that part of the URL: `app/(app)/plans/[id]/page.tsx` serves `/plans/3f2a…`, and the page reads `id` from `params`.
@@ -75,6 +91,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 **Evidence Over Eureka.** The owner's personal operating framework that Shipped runs: three tracks with one live item each, if-then plans, the shipped log, the freeze protocol, a weekly review with WOOP, 6-week bets and a weekly partner email (spec §1). The name says it: decide from what happened, not from the exciting idea of the moment.
 
 **Extension (Postgres).** An add-on package of database features, installed with `create extension`. We use `pg_cron`, `pg_net`, `supabase_vault` and `moddatetime`, each in its own schema rather than `public`, so the API doesn't expose them. `moddatetime` provides a trigger function that sets a timestamp column to now() on every UPDATE; ours keeps `items.updated_at` and `settings.updated_at` current.
+
+**Floor / target.** The ramp's daily numbers of completed blocks, per level (level 1: floor 2, target 4). A weekday that reaches the floor gets a quiet ✓; nothing is shown when it doesn't.
 
 **Forced dialog (resolution).** The choice the UI makes you take before a second item can go live in a track: park, retire or mark done the current one. The choice reaches the server as a `resolution` (tied to the id of the item you saw), and `makeRoom()` demotes the current item before promoting the new one. ADR 0006.
 
@@ -184,6 +202,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **Promise / async / await.** A Promise is a value that arrives later (a database answer, a network reply). An `async` function always returns one, and `await` pauses that function until the value is ready. Next.js 16 made `cookies()`, `params` and `searchParams` Promises, so they must be awaited.
 
+**Proposal.** Something the model suggests from a capture (a log entry, a plan, a step…), stored as *pending* until you accept, edit or discard it. Nothing AI-made is written without that tap (ADR 0017).
+
 **Proxy (`proxy.ts`).** Code Next.js runs before every matching request (Next 16's new name for "middleware"). Ours refreshes the login and redirects logged-out visitors.
 
 **Pure function.** A function whose output depends only on its inputs and which changes nothing else: no database, no clock, no network. Easy to test. The rules, time maths and scheduling decisions are pure.
@@ -195,6 +215,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 **Query string (`searchParams`).** The `?key=value` part of a URL. Pages read it through `searchParams` (`/review?week=2026-09-21&step=3`, `/login?next=/log`). Anyone can type anything there, so it's treated as untrusted input (see Open redirect).
 
 **Race condition (race).** A bug that depends on timing: two things happen at nearly the same moment (two tabs, two overlapping ticks), and each reads the old state before the other writes. Here, the atomic claim, the partial unique index and `makeRoom()`'s "only if it's still live" update make races harmless. ADR 0006, ADR 0008.
+
+**Ramp.** The four levels of focused blocks per weekday (floors 2, 3, 4, 5). The weekly review suggests the next level when the floor was hit on 4 of the last 5 weekdays; you decide. Weekends never count.
 
 **Rate limit.** A cap on how many requests a service accepts in a period; beyond it, the service answers 429. Supabase's built-in email sender allows only a few login emails an hour; `lib/email.ts` treats Resend's 429 as retryable.
 
@@ -258,6 +280,8 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **SMTP.** The standard protocol servers use to send email. "Custom SMTP" means telling Supabase to send its login emails through your own mail server instead of its built-in, rate-limited one. New free-plan Supabase projects can only edit their email templates with custom SMTP on, so Shipped's login emails go through Resend's SMTP server (SETUP 2.6, ADR 0004).
 
+**Speech-to-text (STT).** Turning a recording into text. Shipped uses OpenAI's `gpt-transcribe` behind an `SttProvider` interface, with no language hint so mixed Turkish and English stays as spoken.
+
 **SSRF (server-side request forgery).** Tricking a server into making requests to addresses the attacker chooses. Our database only accepts push endpoints on real push services for this reason.
 
 **Stack trace.** The list of function calls that led to an error, printed when code crashes. Useful to developers in the server log; users never see one, because actions return a sentence instead (`lib/db-errors.ts`, `unexpected()` in `lib/actions/result.ts`).
@@ -267,6 +291,10 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 **Standalone (display mode).** A web app opened from the Home Screen, full screen, without Safari's address bar. iOS only allows push notifications in this mode.
 
 **startTransition / transition.** React's way of marking an update as "not urgent", so the screen stays responsive while it happens. Server actions called from buttons run inside one; `useTransition` also gives a `pending` flag.
+
+**Step.** One concrete move on an item, in order. The item page shows them all; everywhere else shows only the next undone one and "+N more". Steps are never deleted.
+
+**Structured outputs.** Asking the model for JSON matching a schema, so its answer is always parseable. Shipped also re-checks every answer with zod and its own rules, because a schema can't express "at most 60 words" or "only numbers from the facts".
 
 **Supabase.** A hosted platform around Postgres that adds authentication, an auto-generated API, scheduled jobs and secret storage. ADR 0003.
 
@@ -280,7 +308,7 @@ Every technical term used in this repo, in one or two sentences. Alphabetical. W
 
 **timingSafeEqual.** A comparison that takes the same time however many characters match, so an attacker can't learn a secret by measuring response times. `/api/tick` uses it to check the tick secret.
 
-**Track / item status.** A track is one of three lanes of work: `cash` (paid work from skills you already have), `build` (one product bet, six weeks at a time) and `signal` (one public output per week). Each item has a status: `live` (the one thing in its track), `parked` (later, with a reason and a review date), `retired` (let go, with a lesson) or `done`.
+**Track / item status.** A track is a lane of work, stored as a row you can add, rename, reorder and archive (v2, ADR 0015): Cash, Build (6-week bets), Signal and Family business to start, up to your limit of active tracks. Each item has a status: `live` (the one thing in its track), `parked` (later, with a reason and a review date), `retired` (let go, with a lesson) or `done`.
 
 **Transaction.** A group of database statements that succeed or fail together; no one else sees a half-done state.
 

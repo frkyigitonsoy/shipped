@@ -140,15 +140,15 @@ Run **`supabase/tests/selftest.sql`**: open it, copy everything, paste into Supa
 
 It creates two throwaway users, then acts as each of them, as a logged-out visitor, and as the scheduler. It tries every forbidden write, records what Postgres answered, and finally raises an error **on purpose**. An error inside a `do $$ … $$` block undoes everything the block did, so nothing is kept, not even the test users.
 
-You'll see a red error whose message is the report: 22 numbered lines. Every line should say `rejected …` or match its `(expect …)`. A line ending in `(BAD)` means a rule is broken: stop and investigate before using the app.
+You'll see a red error whose message is the report: 32 numbered lines (01–31, plus 01b). Every line should say `rejected …` or match its `(expect …)`. A line ending in `(BAD)` means a rule is broken: stop and investigate before using the app.
 
 What it covers:
 
 | Lines | Rule |
 |---|---|
-| 01 | the signup trigger creates a settings row |
+| 01, 01b | the signup trigger creates a settings row and the four default tracks |
 | 02–03 | one live item per track (partial unique index, `23505`) |
-| 04–07 | parking/retiring/build-bet requirements (CHECK constraints, `23514`) |
+| 04–07 | parking/retiring requirements (CHECK constraints) and live bets needing gates and a gate date (the `items_guard` trigger), all `23514` |
 | 08 | no deletes for users (spec rule 6, `42501`) |
 | 09–10 | RLS: you can't see or write other users' rows |
 | 11 | composite foreign key: no linking to another user's item (`23503`) |
@@ -156,8 +156,28 @@ What it covers:
 | 18–19 | push endpoints only on real push services; time zones must exist |
 | 20 | a logged-out request is refused outright |
 | 21–22 | the atomic claim hands a notification out exactly once |
+| 23 | the active-track cap (`tracks_guard`) |
+| 24–25 | same-user links for tracks and steps (composite foreign keys, `23503`) |
+| 26–27 | a track with a live item can't be archived; tracks are never deleted |
+| 28–29 | the AI cost log refuses negative costs and user-chosen ids |
+| 30–31 | users can add block timers; a logged-out request can't read tracks |
 
 Run it after any new migration. (It also briefly claims any *real* due notifications, and the rollback un-claims them, so avoid running it at 09:00 sharp.)
+
+## AI is failing / over budget
+
+Every AI feature degrades to the v1 way with one line of text (ADR 0017), so nothing blocks. To see why:
+
+1. **Settings → AI**: today's and this month's spend, and the last 10 calls with `ok` or the error.
+2. The errors, and what to do:
+   - **"budget reached"**: today's spend hit `MAX_AI_USD_PER_DAY` (default $1). It resets at your local midnight. To raise it: change it in `.env.local`, then `npm run vercel-env -- https://shipped-gamma.vercel.app` and redeploy.
+   - **"the Anthropic key was refused (401)"** or no calls at all with "AI is off (no key)": the key is missing, revoked or out of credit (console.anthropic.com → Billing). Put a new one in `.env.local`, copy it to Vercel, redeploy.
+   - **"Model … was rejected (404)"**: a model was retired. Check docs/VERIFY.md and the model list it links, update `lib/ai/models.ts`, deploy. The code never switches models by itself.
+   - **"timeout"** now and then: normal under load; the template or manual flow took over. Many in a row: check status.anthropic.com.
+   - **"invalid: …"**: the model's answer failed a check (a number not in the facts, too long, an exclamation mark). The fallback was used; nothing to do unless it's constant.
+   - **Speech-to-text failures**: the OpenAI key (platform.openai.com → Billing), or a recording format the phone produced that OpenAI refused. Typing always works.
+3. To switch AI wording off for notifications only: Settings → AI-written notifications. To switch every AI feature off: remove `ANTHROPIC_API_KEY` from Vercel and redeploy.
+4. Raw rows: SQL Editor → `select feature, ok, error, usd, created_at from ai_calls order by created_at desc limit 50;`
 
 ## Strange files named "… 2.ts" (iCloud)
 

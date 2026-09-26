@@ -298,8 +298,11 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
 
   // --- Step 6: the ramp (v2 §8.3) ------------------------------------------------------------
   if (step === 6) {
-    const stats = await loadWeekStats(supabase, { userId: viewer.userId, tz, rampLevel: settings.ramp_level, today }, week);
-    const { level, floor, target } = rampFor(settings.ramp_level);
+    // If this review already levelled up, show the facts for the level it started from,
+    // so going back to this step can keep the decision instead of undoing it.
+    const baseLevel = review?.ramp_decision === "level_up" ? Math.max(1, settings.ramp_level - 1) : settings.ramp_level;
+    const stats = await loadWeekStats(supabase, { userId: viewer.userId, tz, rampLevel: baseLevel, today }, week);
+    const { level, floor, target } = rampFor(baseLevel);
     const chosen = review?.ramp_decision ?? (stats.ramp.eligible ? null : "stay");
     return (
       <>
@@ -330,7 +333,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
           </p>
           <fieldset className="grid grid-cols-2 gap-2">
             <legend className="sr-only">Level up or stay</legend>
-            {stats.ramp.nextLevel !== null ? (
+            {stats.ramp.nextLevel !== null || chosen === "level_up" ? (
               <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule text-[15px] has-[:checked]:border-ink-2 has-[:checked]:bg-paper-2 has-[:checked]:font-medium">
                 <input type="radio" name="ramp_decision" value="level_up" defaultChecked={chosen === "level_up"} required className="sr-only" />
                 Level up
@@ -378,6 +381,7 @@ async function DraftPanelFor({ week, viewer, draft }: { week: string; viewer: Aw
   const facts = HEADLINE_KEYS.filter((k) => k in stats.keys).map((k) => ({ key: k, label: stats.labels[k]!, value: stats.keys[k]! }));
   return (
     <DraftPanel
+      key={week}
       week={week}
       initial={draft}
       facts={facts}

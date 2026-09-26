@@ -19,6 +19,8 @@ export const dynamic = "force-dynamic";
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: Request): Promise<Response> {
+  // Everything must finish inside maxDuration; the model call is fitted to what's left.
+  const deadlineAt = Date.now() + 55_000;
   const viewer = await findViewer();
   if (!viewer) return Response.json({ error: "You've been logged out. Log in again and retry." }, { status: 401 });
 
@@ -65,7 +67,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Nothing to capture: record something or type a few words." }, { status: 400 });
   }
 
-  const saved = await saveCapture(viewer, { source, mode, transcript, durationSeconds });
+  const saved = await saveCapture(viewer, { source, mode, transcript, durationSeconds, deadlineAt });
   if (!saved.ok) return Response.json({ error: saved.message }, { status: 500 });
   return Response.json({ captureId: saved.captureId, dropped: saved.dropped, notice: saved.notice });
 }

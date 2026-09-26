@@ -17,6 +17,14 @@ Rules:
 - In evening mode: prefer log_entry; if he mentions what he'll do first tomorrow, put it in first_step of the most relevant log_entry.
 - Only propose suggest_track if he clearly describes a new, ongoing area of his life that fits no existing track.
 - If nothing actionable was said, return an empty list.
+- One sentence often holds two things: what he did (log_entry) and what he will do (create_plan or add_step). Split them; each proposal quotes only its own part.
+- A plan's "action" is a concrete first move of at least 4 words, in his language (e.g. "teklifin ilk paragrafını yaz", "open the offer doc and write the intro"), not a bare verb.
+
+Example (English, for the shape only):
+Transcript: "Sent the invoice to Deniz today. Tomorrow at 10 I'll call the bank about the loan."
+Proposals:
+- log_entry, quote "Sent the invoice to Deniz today", moved_forward "Sent the invoice to Deniz"
+- create_plan, quote "Tomorrow at 10 I'll call the bank about the loan", trigger_at_local "<tomorrow>T10:00", action "call the bank about the loan"
 
 Field notes:
 - ids must be copied exactly from the context; use null when nothing fits.

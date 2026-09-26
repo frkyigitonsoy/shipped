@@ -29,6 +29,7 @@ import {
 } from "@/lib/schemas";
 import { appendSteps, completeStepCore } from "@/lib/steps";
 import type { Json } from "@/lib/supabase/database.types";
+import { localDate } from "@/lib/time";
 import { createTrackCore } from "@/lib/tracks";
 import { findViewer, type Viewer } from "@/lib/viewer";
 import { fail, ok, type ActionResult, type FormState } from "./result";
@@ -54,13 +55,25 @@ function fieldsFromPayload(kind: string, payload: Record<string, unknown>): Fiel
   }
 }
 
+/** The local day a capture was made, so its log entries land on that day. */
+async function captureDay(viewer: Viewer, proposalId: string): Promise<string> {
+  const { data } = await viewer.supabase.from("proposals").select("captures(created_at)").eq("id", proposalId).maybeSingle();
+  const created = data?.captures?.created_at;
+  return created ? localDate(new Date(created), viewer.tz) : viewer.today;
+}
+
 /** Run one proposal through the normal write path. Returns the id of what was written. */
-async function apply(viewer: Viewer, kind: string, f: Fields): Promise<ActionResult<{ resultId: string | null; payload: Record<string, unknown> }>> {
+async function apply(
+  viewer: Viewer,
+  kind: string,
+  f: Fields,
+  proposalId: string,
+): Promise<ActionResult<{ resultId: string | null; payload: Record<string, unknown> }>> {
   switch (kind) {
     case "log_entry": {
       const p = logEntrySchema.safeParse(f);
       if (!p.success) return fail(firstIssue(p.error));
-      const r = await insertLogEntry(viewer, p.data);
+      const r = await insertLogEntry(viewer, p.data, await captureDay(viewer, proposalId));
       return r.ok ? ok({ resultId: r.data.id, payload: p.data }) : r;
     }
     case "create_item": {
@@ -141,7 +154,7 @@ export async function acceptProposal(_prev: FormState, form: FormData): Promise<
   if (proposal.status !== "pending") return ok(null); // already handled (another tab)
 
   const { proposal_id: _id, edited, ...rest } = fields;
-  const result = await apply(viewer, proposal.kind, rest);
+  const result = await apply(viewer, proposal.kind, rest, proposal.id);
   if (!result.ok) return result;
   const marked = await resolve(viewer, proposal.id, edited === "1" ? "edited" : "accepted", result.data.resultId, result.data.payload);
   refreshAll();
@@ -184,7 +197,7 @@ export async function acceptAllProposals(_prev: FormState<{ accepted: number; le
       left.push("A new track needs your go-ahead.");
       continue;
     }
-    const result = await apply(viewer, p.kind, fieldsFromPayload(p.kind, (p.payload ?? {}) as Record<string, unknown>));
+    const result = await apply(viewer, p.kind, fieldsFromPayload(p.kind, (p.payload ?? {}) as Record<string, unknown>), p.id);
     if (!result.ok) {
       left.push(result.message);
       continue;

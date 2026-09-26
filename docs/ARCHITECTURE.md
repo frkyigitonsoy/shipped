@@ -1,6 +1,6 @@
 # Architecture
 
-Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supabase. There's no separate backend, no queue and no cache server. This page explains how those two halves cooperate, then follows three real requests from start to finish.
+Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supabase. There's no separate backend, no queue and no cache server. v2 adds two outside services for AI: Anthropic (Claude) for words and OpenAI for speech-to-text; both are optional. This page explains how those two halves cooperate, then follows three real requests from start to finish.
 
 ## The picture
 
@@ -15,7 +15,7 @@ Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supaba
  ┌──────────────────────────────┐          ┌──────────────────────────────────┐
  │  Vercel (region fra1)        │ REST over │  Supabase (Frankfurt)            │
  │  Next.js 16                  │  HTTPS    │  Postgres 17                     │
- │   proxy.ts   login gate      │ ────────► │   9 tables, RLS on every one     │
+ │   proxy.ts   login gate      │ ────────► │   16 tables, RLS on every one    │
  │   app/…      pages           │ (publish- │   Auth (magic link + code)       │
  │   lib/actions server actions │  able key │   pg_cron: every minute ─────┐   │
  │   app/api/tick  scheduler    │  + your   │   pg_net: HTTP from SQL      │   │
@@ -29,6 +29,8 @@ Shipped is **one Next.js app** on Vercel and **one Postgres database** on Supaba
          │                                                                  │
          └───── POST /api/tick  (Authorization: Bearer <secret from Vault>) ◄┘
                              Resend (weekly partner email) ◄── /api/tick
+                             Anthropic (Claude) ◄── lib/ai/client.ts (actions, /api/capture, /api/tick)
+                             OpenAI speech-to-text ◄── /api/capture (audio in memory only)
 ```
 
 supabase-js sends HTTPS requests to Supabase's REST API (PostgREST) and Auth API; PostgREST turns them into SQL inside Supabase, so the app never sends SQL itself.
@@ -47,6 +49,12 @@ supabase-js sends HTTPS requests to Supabase's REST API (PostgREST) and Auth API
 | **Email** | `lib/email.ts`, `lib/partner-email.ts` | Gather the week, build the partner summary (pure, tested), and send it via Resend. |
 | **Database** | `supabase/migrations/` (`0001_init.sql`, `0002_partner_email_error.sql`) | Tables, the rules the data must obey (constraints), who may see what (RLS), and the atomic claim function. `supabase/tests/selftest.sql` proves it. |
 | **Clock** | `pg_cron` in Supabase (`supabase/cron.sql`) | Knocks on `/api/tick` every minute. |
+
+| **Tracks, steps, blocks** | `lib/tracks.ts`, `lib/steps.ts`, `lib/items.ts`, `lib/ramp.ts`, `lib/actions/{tracks,steps,blocks}.ts` | Tracks are rows (ADR 0015); triggers keep the cap, bets gates and archiving honest. Steps order an item's work; blocks and the ramp count focused time (ADR 0016). |
+| **AI core** | `lib/ai/client.ts`, `lib/ai/models.ts`, `lib/ai/context.ts`, `lib/ai/prompts/*` | The one way to call a model: budget, timeout, structured JSON re-checked with zod, one retry, a cost row in `ai_calls`. Never throws (ADR 0017). |
+| **Capture** | `app/(app)/capture/*`, `app/api/capture/route.ts`, `lib/capture/*`, `lib/actions/proposals.ts` | Voice or text → transcript → checked proposals → you accept, through the same write code as the forms (ADR 0018). |
+| **Coaching, review copilot** | `lib/actions/coach.ts`, `lib/coach/*`, `lib/review/*`, `lib/actions/reviewCopilot.ts` | Suggestions only, checked in code; the review's numbers are computed first and the model only words them (ADR 0019, 0020). |
+| **Notification wording** | `lib/notify/*` | The tick's compose step writes AI text a few minutes ahead; sending uses it only if it passed every check (ADR 0021). |
 
 ## Four ideas that explain most of the code
 
@@ -117,6 +125,38 @@ It's Sunday (your review day). Whether or not you did the review, your partner g
 7. A one-line JSON log (`{"partner_email":"sent","week":"2026-09-21"}`) shows up in Vercel's logs.
 
 The **Preview to me / Test to partner** buttons in Settings call `sendPartnerEmailTest` (`lib/actions/email.ts`). It composes the same email *as you* (through RLS, no service role), marks it `[Test]`, and doesn't touch `partner_emails`, so a test never counts as the week's real email.
+
+### (d) A voice capture, end to end
+
+```
+ mic (tab bar) ─► /capture: MediaRecorder, ≤ 3:00, 64 kbit/s
+       │  FormData (audio/mp4 on iOS), ≤ 4 MB
+       ▼
+ POST /api/capture ──► OpenAI gpt-transcribe (in memory; audio dropped after)
+       │  transcript
+       ▼
+ captures row ──► context pack (tracks, live items, next steps, plans, last 7 days)
+       │
+       ▼
+ Claude Haiku 4.5: { proposals: [...] }  (structured JSON)
+       │
+       ▼
+ checks in code: quote in transcript? ids known? plan in the future? form schemas? ≤ 12
+       │  kept → proposals rows (pending)     dropped → "Couldn't place 2 things"
+       ▼
+ /capture/<id>: Accept / Edit then accept / Discard
+       │  Accept = the same lib/items.ts, lib/plans.ts, lib/log.ts … as the forms
+       ▼
+ items, steps, plans, log (v1 rules apply)
+```
+
+1. **Record.** The mic opens `/capture`. The permission prompt comes straight from the tap (iOS). Stopping posts the audio to `/api/capture`.
+2. **Transcribe.** The route checks your session and the 4 MB limit, sends the audio to OpenAI with no language hint (you mix Turkish and English), logs the cost, and lets the audio go. Only the words are saved.
+3. **Propose.** The fast model reads the transcript with a compact picture of your tracks and plans and returns proposals, each with the exact words it came from.
+4. **Check.** Code drops anything whose quote isn't in what you said, that points at an id it wasn't shown, or that is a plan in the past. The rest are stored as *pending*.
+5. **Decide.** You accept, edit or discard each card. Accepting runs the normal write path, so a second live item in a track still gets the park/retire/done dialog. Unanswered suggestions expire after 7 days.
+
+If there's no key, the budget is used up, or anything fails, your words are still saved and the screen says so in one line.
 
 ## What happens where, at a glance
 

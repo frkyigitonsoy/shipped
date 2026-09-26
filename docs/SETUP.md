@@ -60,7 +60,7 @@ Go to **Project Settings → API Keys**:
 2. Open `supabase/migrations/0001_init.sql` from this repo, copy **all** of it, paste, press **Run**.
 3. New query again: do the same with `supabase/migrations/0002_partner_email_error.sql`. Migrations always run **in number order**, each exactly once.
 4. ✅ **Check:** **Table Editor** lists nine tables (`items`, `log_entries`, `notifications`, …), each with a shield or "RLS enabled" badge.
-5. ✅ **Check the rules:** run `supabase/tests/selftest.sql` the same way. The result is a red "error" whose message lists 22 checks, all `rejected …` or matching their `(expect …)`. The error is on purpose: it undoes the test (RUNBOOK → "Check the rules in SQL").
+5. ✅ **Check the rules:** run `supabase/tests/selftest.sql` the same way. The result is a red "error" whose message lists 32 checks (01–31 and 01b), all `rejected …` or matching their `(expect …)`. The error is on purpose: it undoes the test (RUNBOOK → "Check the rules in SQL").
 
 *(The migration itself enables the `pg_cron`, `pg_net`, `supabase_vault` (Vault) and `moddatetime` extensions, so there's nothing to switch on by hand. If it errors with "permission denied to create extension", enable `pg_cron` and `pg_net` under **Database → Extensions** and run the file again.)*
 
@@ -131,6 +131,13 @@ You made the Resend account in 2.6.
 2. **Sender address:**
    - *Testing:* keep `EMAIL_FROM=Shipped <onboarding@resend.dev>`. **Limitation:** this test sender only delivers to *your own* Resend account email, so your partner won't receive anything yet.
    - *For real:* **Domains → Add Domain**, enter a domain you own (e.g. `yourname.com`), and add the DNS records it shows at your domain registrar. When Resend shows **Verified**, set `EMAIL_FROM=Shipped <shipped@yourname.com>`, and change **Sender email** in Supabase's SMTP Settings (2.6 b.) to the same domain.
+
+## 3b. AI keys (v2: capture, coaching, review copilot, notification wording)
+
+1. **Anthropic:** <https://console.anthropic.com> → API Keys → Create Key (a personal key, one workspace). Add credit under Billing. → `.env.local` → `ANTHROPIC_API_KEY=`.
+2. **OpenAI** (speech-to-text only): <https://platform.openai.com> → API keys → Create new secret key, with a few dollars of credit. → `OPENAI_API_KEY=`.
+3. `MAX_AI_USD_PER_DAY=1.00` is the daily ceiling for all AI and speech-to-text spend. Without the keys everything still works the manual way ("AI is off (no key)").
+4. Copy them to Vercel with step 4.4 and redeploy. The model IDs in use are in docs/VERIFY.md.
 
 ## 4. Deploy to Vercel
 

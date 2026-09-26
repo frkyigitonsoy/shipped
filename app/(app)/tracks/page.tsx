@@ -167,18 +167,42 @@ export default async function TracksPage({ searchParams }: PageProps<"/tracks">)
             <span className="tabular text-sm font-normal text-ink-3">{archived.length}</span>
           </summary>
           <ul className="flex flex-col gap-4 pt-2">
-            {archived.map((t) => (
-              <li key={t.id} className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="font-medium">{t.name}</p>
-                  <p className="text-sm text-ink-2">
-                    {t.archive_reason}
-                    {t.archived_at ? <span className="text-ink-3"> · {formatInstant(t.archived_at, tz, "d MMM yyyy")}</span> : null}
-                  </p>
-                </div>
-                <RestoreTrackButton id={t.id} />
-              </li>
-            ))}
+            {archived.map((t) => {
+              const waiting = items.filter((i) => i.track_id === t.id && i.status === "parked");
+              return (
+                <li key={t.id} className="flex flex-col gap-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-medium">{t.name}</p>
+                      <p className="text-sm text-ink-2">
+                        {t.archive_reason}
+                        {t.archived_at ? <span className="text-ink-3"> · {formatInstant(t.archived_at, tz, "d MMM yyyy")}</span> : null}
+                      </p>
+                    </div>
+                    <RestoreTrackButton id={t.id} />
+                  </div>
+                  {waiting.length > 0 ? (
+                    <ul className="flex flex-col gap-3 border-l border-rule pl-3">
+                      {waiting.map((item) => (
+                        <li key={item.id} className="flex flex-col gap-2">
+                          <p className="text-[15px]">
+                            {item.title}
+                            {item.review_on ? <span className="text-sm text-ink-3"> · review {formatLocalDate(item.review_on, "d MMM")}</span> : null}
+                          </p>
+                          <ParkedItemActions
+                            item={{ id: item.id, title: item.title }}
+                            occupant={null}
+                            today={today}
+                            due={item.review_on != null && item.review_on <= today}
+                            reason={item.park_reason}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </details>
       ) : null}

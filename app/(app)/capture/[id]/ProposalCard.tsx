@@ -6,7 +6,7 @@
  */
 import { useState } from "react";
 import { acceptAllProposals, acceptProposal, discardProposal } from "@/lib/actions/proposals";
-import { DEFAULT_PARK_DAYS } from "@/lib/rules";
+import { DEFAULT_PARK_DAYS, PLAN_ACTION_HINT, checkPlanAction } from "@/lib/rules";
 import { addDays, formatInstant, type LocalDate } from "@/lib/time";
 import { ActionForm } from "@/components/ActionForm";
 import { ResolutionFields } from "@/components/ResolutionFields";
@@ -260,8 +260,10 @@ function EditFields({ proposal, ctx }: { proposal: ProposalView; ctx: CardContex
 export function ProposalCard({ proposal, ctx }: { proposal: ProposalView; ctx: CardContext }) {
   const kind = proposal.kind;
   const track = kind === "create_item" ? ctx.tracks.find((t) => t.id === proposal.payload.track_id) : undefined;
-  // A new track, or an item whose slot is taken / needs gates, goes straight to the form (the v1 dialog).
-  const needsForm = kind === "suggest_track" || (kind === "create_item" && Boolean(track?.occupant || track?.runs_bets));
+  // A new track, an item whose slot is taken / needs gates, or a plan too vague for
+  // the plan rule goes straight to the form (the v1 dialog), instead of failing on Accept.
+  const vaguePlan = kind === "create_plan" && !checkPlanAction(String(proposal.payload.action ?? "")).ok;
+  const needsForm = kind === "suggest_track" || vaguePlan || (kind === "create_item" && Boolean(track?.occupant || track?.runs_bets));
   const editable = !["complete_step", "complete_plan"].includes(kind);
   const [editing, setEditing] = useState(false);
   const [gone, setGone] = useState<string | null>(null);
@@ -288,7 +290,8 @@ export function ProposalCard({ proposal, ctx }: { proposal: ProposalView; ctx: C
           }
         >
           <input type="hidden" name="proposal_id" value={proposal.id} />
-          <input type="hidden" name="edited" value={editing ? "1" : "0"} />
+          <input type="hidden" name="edited" value={editing || vaguePlan ? "1" : "0"} />
+          {vaguePlan ? <p className="text-sm text-ink-2">Make the action concrete first. {PLAN_ACTION_HINT}</p> : null}
           <EditFields proposal={proposal} ctx={ctx} />
         </ActionForm>
       ) : (
@@ -324,21 +327,24 @@ export function ProposalCard({ proposal, ctx }: { proposal: ProposalView; ctx: C
   );
 }
 
-export function AcceptAll({ captureId }: { captureId: string }) {
+export function AcceptAll({ captureId, showButton }: { captureId: string; showButton: boolean }) {
   const [result, setResult] = useState<{ accepted: number; left: string[] } | null>(null);
+  if (!showButton && !result) return null;
   return (
     <div className="mb-4">
-      <ActionForm
-        action={acceptAllProposals}
-        onSuccess={setResult}
-        actions={
-          <SubmitButton variant="secondary" className="w-full" pendingLabel="Adding…">
-            Accept all
-          </SubmitButton>
-        }
-      >
-        <input type="hidden" name="capture_id" value={captureId} />
-      </ActionForm>
+      {showButton ? (
+        <ActionForm
+          action={acceptAllProposals}
+          onSuccess={setResult}
+          actions={
+            <SubmitButton variant="secondary" className="w-full" pendingLabel="Adding…">
+              Accept all
+            </SubmitButton>
+          }
+        >
+          <input type="hidden" name="capture_id" value={captureId} />
+        </ActionForm>
+      ) : null}
       {result ? (
         <div className="mt-2 text-sm text-ink-2" role="status">
           <p>

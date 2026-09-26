@@ -5,15 +5,16 @@
  * and linked to the step; marking a step done offers "Log it?", which prefills
  * the log's "moved forward" line.
  */
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
-import { addStep, completeStep, editStep, moveStep, reopenStep } from "@/lib/actions/steps";
+import { addStep, editStep, markStepDone, moveStep, reopenStep } from "@/lib/actions/steps";
 import type { LocalDate } from "@/lib/time";
 import { ActionForm } from "./ActionForm";
+import { callAction } from "./callAction";
 import { AddPlanButton, type PlanDefaults } from "./PlanControls";
 import { Sheet } from "./Sheet";
 import { SubmitButton } from "./SubmitButton";
-import { Button, Field, Input, buttonStyles, cx } from "./ui";
+import { Button, Field, FormError, Input, buttonStyles, cx } from "./ui";
 
 export type StepView = { id: string; text: string; done_at: string | null; source: string };
 
@@ -115,11 +116,22 @@ function StepActions({
   today: LocalDate;
 }) {
   const [editing, setEditing] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  // Called as a plain function, not a form: the step leaves this list when it's
+  // done, so the answer must go to StepList (which stays) to offer "Log it?".
+  const done = () =>
+    startTransition(async () => {
+      setError(null);
+      const r = await callAction(() => markStepDone(step.id));
+      if (!r.ok) return setError(r.message);
+      onDone(r.data);
+    });
   return (
     <div className="flex flex-wrap items-center gap-x-1">
-      <ActionForm action={completeStep} onSuccess={onDone} className="contents" actions={<SubmitButton variant="secondary" className="min-h-10 px-4 text-sm" pendingLabel="…">Done</SubmitButton>}>
-        <input type="hidden" name="id" value={step.id} />
-      </ActionForm>
+      <Button variant="secondary" className="min-h-10 px-4 text-sm" onClick={done} disabled={pending}>
+        {pending ? "…" : "Done"}
+      </Button>
       <AddPlanButton
         defaults={{ ...planDefaults, action: step.text, step_id: step.id }}
         items={[]}
@@ -132,6 +144,11 @@ function StepActions({
       </Button>
       <MoveStep id={step.id} direction="up" disabled={first} />
       <MoveStep id={step.id} direction="down" disabled={last} />
+      {error ? (
+        <div className="w-full">
+          <FormError message={error} />
+        </div>
+      ) : null}
       <Sheet open={editing} onClose={() => setEditing(false)} title="Edit step">
         <ActionForm action={editStep} onSuccess={() => setEditing(false)} actions={<SubmitButton>Save</SubmitButton>}>
           <input type="hidden" name="id" value={step.id} />

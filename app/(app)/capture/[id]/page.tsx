@@ -88,7 +88,7 @@ export default async function CaptureReviewPage({ params, searchParams }: PagePr
         </p>
       ) : null}
 
-      {pending.length > 1 ? <AcceptAll captureId={capture.id} /> : null}
+      {all.length > 1 ? <AcceptAll captureId={capture.id} showButton={pending.length > 1} /> : null}
 
       <div className="flex flex-col gap-3">
         {pending.map((p) => (

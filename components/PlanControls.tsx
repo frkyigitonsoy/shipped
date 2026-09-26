@@ -36,6 +36,8 @@ function PlanFields({ defaults, items, today }: { defaults: PlanDefaults; items:
     <>
       {defaults.id ? <input type="hidden" name="id" value={defaults.id} /> : null}
       {defaults.step_id ? <input type="hidden" name="step_id" value={defaults.step_id} /> : null}
+      {/* No picker shown (e.g. "Make it a plan" on an item page): keep the item link anyway. */}
+      {defaults.item_id && (items.length === 0 || defaults.step_id) ? <input type="hidden" name="item_id" value={defaults.item_id} /> : null}
       <p className="text-sm font-medium text-ink-2">If…</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Day" htmlFor="date">

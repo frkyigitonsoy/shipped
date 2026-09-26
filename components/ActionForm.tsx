@@ -20,12 +20,19 @@
  *    screen never crashes and your text stays in the fields. Next.js's own
  *    control-flow errors (redirect, notFound) are re-thrown so they still work.
  */
-import { startTransition, useActionState, useEffect, useRef, type FormEvent, type ReactNode } from "react";
+import { createContext, startTransition, useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from "next/navigation";
 import type { FormState } from "@/lib/actions/result";
 import { FormError } from "./ui";
 
 type Action<T> = (prev: FormState<T>, form: FormData) => Promise<FormState<T>>;
+
+/**
+ * True while a submit is being checked by `beforeSubmit` or sent after it. The
+ * form's own pending state (useFormStatus) doesn't cover that stretch, so
+ * SubmitButton reads this too and stays disabled: no double saves.
+ */
+export const FormBusyContext = createContext(false);
 
 /** Wrap a server action so network failures come back as a message instead of an exception. */
 export function withNetworkErrors<T>(action: Action<T>): Action<T> {
@@ -66,6 +73,16 @@ export function ActionForm<T>({
 }) {
   const [state, formAction] = useActionState(withNetworkErrors(action), null);
   const formRef = useRef<HTMLFormElement>(null);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const setBusyBoth = (value: boolean) => {
+    busyRef.current = value;
+    setBusy(value);
+  };
+  // A new result means the send finished.
+  useEffect(() => {
+    setBusyBoth(false);
+  }, [state]);
   const onSuccessRef = useRef(onSuccess);
   useEffect(() => {
     onSuccessRef.current = onSuccess;
@@ -88,18 +105,24 @@ export function ActionForm<T>({
       startTransition(() => formAction(form));
       return;
     }
-    void beforeSubmit(element).then((go) => {
-      if (!go) return;
-      const form = new FormData(element, submitter);
-      startTransition(() => formAction(form));
-    });
+    if (busyRef.current) return; // already checking or sending
+    setBusyBoth(true);
+    void beforeSubmit(element)
+      .then((go) => {
+        if (!go) return setBusyBoth(false);
+        const form = new FormData(element, submitter);
+        startTransition(() => formAction(form));
+      })
+      .catch(() => setBusyBoth(false));
   }
 
   return (
-    <form ref={formRef} action={formAction} onSubmit={onSubmit} className={className}>
-      {children}
-      <FormError message={state && !state.ok ? state.message : null} />
-      {actions}
+    <form ref={formRef} action={formAction} onSubmit={onSubmit} className={className} aria-busy={busy || undefined}>
+      <FormBusyContext.Provider value={busy}>
+        {children}
+        <FormError message={state && !state.ok ? state.message : null} />
+        {actions}
+      </FormBusyContext.Provider>
     </form>
   );
 }

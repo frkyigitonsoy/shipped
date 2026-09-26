@@ -91,7 +91,8 @@ export async function transcribe(
   const fallbackSeconds = Math.min(MAX_RECORDING_SECONDS, Math.max(1, Math.round(clientSeconds ?? MAX_RECORDING_SECONDS)));
   try {
     const bare = new Blob([await audio.arrayBuffer()], { type: mimeType.split(";")[0] });
-    const result = await provider.transcribe(bare, audioFilename(mimeType), 45_000);
+    // 25 s leaves room for parsing inside the capture route's 60 s limit.
+    const result = await provider.transcribe(bare, audioFilename(mimeType), 25_000);
     const seconds = Math.round(result.seconds ?? fallbackSeconds);
     await logCall(ctx, {
       feature: "stt",

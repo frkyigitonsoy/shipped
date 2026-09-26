@@ -35,8 +35,39 @@ export function Recorder({ mode }: { mode: "general" | "evening" }) {
   const chunks = useRef<Blob[]>([]);
   const startedAt = useRef(0);
   const ticker = useRef<number | undefined>(undefined);
+  const stream = useRef<MediaStream | null>(null);
+  // The last recording, kept (in memory only) until the server has it, so a
+  // failed send can be retried without talking again.
+  const unsent = useRef<{ blob: Blob; name: string; duration: number } | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
-  useEffect(() => () => window.clearInterval(ticker.current), []);
+  // Leaving the screen mid-recording: stop the mic and don't send.
+  useEffect(
+    () => () => {
+      window.clearInterval(ticker.current);
+      const rec = recorder.current;
+      if (rec) {
+        rec.onstop = null;
+        if (rec.state === "recording") rec.stop();
+      }
+      stream.current?.getTracks().forEach((t) => t.stop());
+    },
+    [],
+  );
+
+  function forgetRecording() {
+    unsent.current = null;
+    setCanRetry(false);
+  }
+
+  function sendRecording() {
+    const r = unsent.current;
+    if (!r) return;
+    const body = new FormData();
+    body.append("audio", r.blob, r.name);
+    body.append("duration", String(r.duration));
+    void send(body);
+  }
 
   async function send(body: FormData) {
     setState("sending");
@@ -47,37 +78,43 @@ export function Recorder({ mode }: { mode: "general" | "evening" }) {
       const json = (await response.json().catch(() => ({}))) as { captureId?: string; dropped?: number; notice?: string | null; error?: string };
       if (!response.ok || !json.captureId) {
         setState("idle");
+        setCanRetry(unsent.current != null);
         setError(json.error ?? "Couldn't send that. Check your connection and try again.");
         return;
       }
+      forgetRecording();
       const q = new URLSearchParams();
       if (json.dropped) q.set("dropped", String(json.dropped));
       if (json.notice) q.set("notice", json.notice);
       router.push(`/capture/${json.captureId}${q.size ? `?${q}` : ""}`);
     } catch {
       setState("idle");
+      setCanRetry(unsent.current != null);
       setError("Couldn't reach Shipped. Check your connection and try again.");
     }
   }
 
   async function start() {
     setError(null);
-    let stream: MediaStream;
+    forgetRecording();
+    let mic: MediaStream;
     try {
       // First await in the tap handler, or iOS refuses the prompt.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mic = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       setError("Shipped can't use the microphone. Allow it in Settings → Safari (or your browser) → Microphone, or type instead.");
       return;
     }
     const mimeType = pickMimeType();
-    const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64_000 });
+    stream.current = mic;
+    const rec = new MediaRecorder(mic, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64_000 });
     chunks.current = [];
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.current.push(e.data);
     };
     rec.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
+      mic.getTracks().forEach((t) => t.stop());
+      stream.current = null;
       window.clearInterval(ticker.current);
       const duration = Math.round((Date.now() - startedAt.current) / 1000);
       const type = rec.mimeType || mimeType || "audio/mp4";
@@ -88,10 +125,8 @@ export function Recorder({ mode }: { mode: "general" | "evening" }) {
         setError("Nothing was recorded. Try again, or type instead.");
         return;
       }
-      const body = new FormData();
-      body.append("audio", blob, type.includes("webm") ? "memo.webm" : "memo.m4a");
-      body.append("duration", String(duration));
-      void send(body);
+      unsent.current = { blob, name: type.includes("webm") ? "memo.webm" : "memo.m4a", duration };
+      sendRecording();
     };
     recorder.current = rec;
     startedAt.current = Date.now();
@@ -137,7 +172,15 @@ export function Recorder({ mode }: { mode: "general" | "evening" }) {
               ? `${mm}:${String(ss).padStart(2, "0")} / 3:00`
               : "Tap to talk. Tap again when you're done."}
           </p>
-          {state === "idle" ? (
+          {state === "idle" && canRetry ? (
+            <div className="grid w-full grid-cols-2 gap-2">
+              <Button onClick={sendRecording}>Try again</Button>
+              <Button variant="secondary" onClick={forgetRecording}>
+                Discard
+              </Button>
+            </div>
+          ) : null}
+          {state === "idle" && !canRetry ? (
             <Button variant="quiet" className="text-sm" onClick={() => setTyping(true)}>
               Type instead
             </Button>

@@ -6,7 +6,9 @@
  * rendered *inside* that form. While the server action runs, the button is
  * disabled (no double-submits) and shows the pending label.
  */
+import { useContext } from "react";
 import { useFormStatus } from "react-dom";
+import { FormBusyContext } from "./ActionForm";
 import { buttonStyles, cx } from "./ui";
 
 export function SubmitButton({
@@ -20,7 +22,9 @@ export function SubmitButton({
   variant?: keyof typeof buttonStyles;
   className?: string;
 }) {
-  const { pending } = useFormStatus();
+  const { pending: sending } = useFormStatus();
+  const busy = useContext(FormBusyContext);
+  const pending = sending || busy;
   return (
     <button type="submit" disabled={pending} aria-busy={pending} className={cx(buttonStyles[variant], className)}>
       {pending ? pendingLabel : children}

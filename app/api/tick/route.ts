@@ -207,7 +207,8 @@ export async function POST(request: Request): Promise<Response> {
 
           // v2 §9: AI text if it was composed in time and passed every check;
           // "skipped" (the evening log already has tomorrow's first step) sends nothing.
-          const text = notificationText(row);
+          // Switched off after composing? Then the template, as if never composed.
+          const text = notificationText(settings?.ai_notifications === false ? { ...row, ai_status: null } : row);
           if (!text.send) {
             await db.from("notifications").update({ error: "skipped: the log already has tomorrow's first step" }).eq("id", row.id);
             return;

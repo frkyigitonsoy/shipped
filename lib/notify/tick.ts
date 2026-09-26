@@ -14,7 +14,7 @@ import { callClaude, TIMEOUTS } from "@/lib/ai/client";
 import { FAST } from "@/lib/ai/models";
 import { NOTIFY_SYSTEM, notifyOutputSchema } from "@/lib/ai/prompts/notify";
 import type { Database } from "@/lib/supabase/database.types";
-import { composeNotification } from "./compose";
+import { composeNotification, rejectNotifyText } from "./compose";
 import { loadNotifyFacts } from "./load";
 
 export const COMPOSE_WINDOW_MS = 10 * 60_000;
@@ -70,6 +70,7 @@ export async function composeDueNotifications(
             maxTokens: 300,
             temperature: 0.3,
             retryInvalid: false, // no retry for notifications: the template goes out instead
+            validate: (out) => rejectNotifyText(out, facts), // logged as ok = false when it fails
           },
         ),
       );

@@ -160,6 +160,16 @@ export default async function SettingsPage() {
         )}
       </Section>
 
+      <Section title="Your data">
+        <p className="mb-3 text-[15px] leading-relaxed text-ink-2">
+          Everything lives in your Supabase database, and nothing is ever deleted. Download a copy you keep yourself: tracks, items, steps,
+          plans, log, reviews, stuck moments, blocks and captures, as one JSON file.
+        </p>
+        <a href="/api/export" download className="inline-flex min-h-12 items-center justify-center rounded-lg border border-rule px-5 text-[15px] font-medium">
+          Download my data
+        </a>
+      </Section>
+
       <Section title="Account">
         <p className="text-ink-2">
           Logged in as <span className="text-ink">{email ?? "you"}</span>.

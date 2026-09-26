@@ -64,7 +64,8 @@ export default async function TodayPage() {
       cta: "Continue or kill",
     });
   }
-  const dueParked = all.filter((i) => i.status === "parked" && i.review_on != null && i.review_on <= today);
+  // Parked items of archived tracks wait with their track (listed under Archived tracks).
+  const dueParked = all.filter((i) => i.status === "parked" && activeIds.has(i.track_id) && i.review_on != null && i.review_on <= today);
   if (dueParked.length > 0) {
     banners.push({
       key: "parked",

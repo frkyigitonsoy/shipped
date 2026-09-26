@@ -7,12 +7,13 @@ A phone-first web app that runs the **Evidence Over Eureka** framework and nudge
 - **A shipped log** whose only prominent number is the total, and it only goes up.
 - **An "I'm stuck" button:** name the feeling, read your forgiveness line, shrink the step to 10 minutes, start a timer.
 - **A Sunday review** (WOOP per track), **6-week bets** with continue/kill gates, and a **weekly email to an accountability partner**.
+- **v2:** tracks you manage (add, reorder, archive), **steps** on each item, **focused blocks** (25/50/90 min) with a gentle **ramp**, **voice capture** that turns what you say into suggestions you accept one by one, a **stuck coach**, "help me split this" and "how should I proceed?", a **review copilot** whose numbers all come from code, and **notifications worded from your real data**. AI only ever suggests; nothing is written without your tap.
 
 No streaks, no scores, no red numbers. It shows progress, never failure.
 
 ## Stack
 
-Next.js 16 (App Router, TypeScript, Tailwind) on Vercel · Supabase (Postgres, Auth, pg_cron, pg_net, Vault) · Web Push (VAPID) · Resend · zod · date-fns-tz · vitest. Every choice is explained in [`docs/adr/`](docs/adr/README.md).
+Next.js 16 (App Router, TypeScript, Tailwind) on Vercel · Supabase (Postgres, Auth, pg_cron, pg_net, Vault) · Web Push (VAPID) · Resend · Anthropic (Claude Haiku 4.5, Sonnet 5) · OpenAI speech-to-text · zod · date-fns-tz · vitest. Every choice is explained in [`docs/adr/`](docs/adr/README.md).
 
 ## Run it locally
 
@@ -44,7 +45,8 @@ Start with [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (the big picture), the
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the pieces fit, with three requests traced end to end |
 | [CODE_TOUR.md](docs/CODE_TOUR.md) | a reading path through the codebase |
 | [GLOSSARY.md](docs/GLOSSARY.md) | every technical term, in a sentence or two |
-| [RUNBOOK.md](docs/RUNBOOK.md) | notifications stopped, rotating secrets, unpausing Supabase |
+| [RUNBOOK.md](docs/RUNBOOK.md) | notifications stopped, AI failing or over budget, rotating secrets, unpausing Supabase |
+| [VERIFY.md](docs/VERIFY.md) | the AI model IDs and prices in use, and where they were checked |
 | [adr/](docs/adr/README.md) | why each decision was made, and when to revisit it |
 
 Personal, non-commercial use (Vercel Hobby terms).

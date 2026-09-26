@@ -162,6 +162,7 @@ export async function proceedItem(itemId: string): Promise<ActionResult<{ draft:
   const facts = await itemFacts(viewer, id.data);
   if (!facts) return fail("That item doesn't exist.");
 
+  const deadlineAt = Date.now() + 55_000; // the item page allows 60 s
   const since = addDays(viewer.today, -13);
   const [{ data: log }, { data: stuck }] = await Promise.all([
     viewer.supabase.from("log_entries").select("entry_date, moved_forward, learned").eq("item_id", id.data).gte("entry_date", since).order("entry_date"),
@@ -195,6 +196,7 @@ export async function proceedItem(itemId: string): Promise<ActionResult<{ draft:
     timeoutMs: TIMEOUTS.smart,
     maxTokens: 4_000,
     validate: checkProceed,
+    deadlineAt,
   });
   if (!result.ok) return ok({ fallback: result.reason === "off" || result.reason === "budget" ? result.message : "Couldn't think it through this time. Try again later." });
 
@@ -234,7 +236,10 @@ export async function checkPlanWording(input: { action: string; when?: string; p
       system: PLAN_CHECK_SYSTEM,
       prompt: JSON.stringify({ when: input.when ?? null, place: input.place ?? null, action: input.action.slice(0, 300) }),
       schema: planCheckOutputSchema,
-      timeoutMs: TIMEOUTS.fast,
+      // The form waits at most 6 s, and the save can't start until this returns
+      // (Next runs server actions one at a time): so 5 s, and no retry.
+      timeoutMs: 5_000,
+      retryInvalid: false,
       maxTokens: 300,
       temperature: 0,
       validate: checkPlanCheck,

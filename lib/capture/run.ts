@@ -15,7 +15,7 @@ export const MAX_TRANSCRIPT_CHARS = 6_000;
 
 export async function saveCapture(
   viewer: Viewer,
-  input: { source: "voice" | "text"; mode: CaptureMode; transcript: string; durationSeconds: number | null },
+  input: { source: "voice" | "text"; mode: CaptureMode; transcript: string; durationSeconds: number | null; deadlineAt?: number },
 ): Promise<{ ok: true; captureId: string; dropped: number; notice: string | null } | { ok: false; message: string }> {
   const transcript = input.transcript.trim().slice(0, MAX_TRANSCRIPT_CHARS);
   const { data: capture, error } = await viewer.supabase
@@ -44,6 +44,7 @@ export async function saveCapture(
       timeoutMs: TIMEOUTS.fast,
       maxTokens: 3_000,
       temperature: 0,
+      deadlineAt: input.deadlineAt,
     }),
   );
 

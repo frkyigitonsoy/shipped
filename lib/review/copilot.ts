@@ -69,7 +69,14 @@ export function checkReviewDraft(
     : [];
   if (!patternsAllowed(stats)) dropped += out.patterns.length;
 
-  const plan_challenges = out.plan_challenges.filter((c) => context.planIds.includes(c.plan_ref) && c.issue.trim() && c.suggestion.trim());
+  const plan_challenges = out.plan_challenges.filter(
+    (c) =>
+      context.planIds.includes(c.plan_ref) &&
+      c.issue.trim() &&
+      c.suggestion.trim() &&
+      !`${c.issue} ${c.suggestion}`.includes("!") &&
+      numbersIn(`${c.issue} ${c.suggestion}`).every((n) => allowed.has(n)),
+  );
   return { ok: true, draft: { ...out, patterns, plan_challenges, dropped_patterns: dropped } };
 }
 

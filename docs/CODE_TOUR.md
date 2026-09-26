@@ -166,3 +166,43 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 **What it does:** proves the rules, the time-zone maths, the scheduler's decisions, the email's content, that the login redirect only goes to our own pages, where secrets may appear, and (in SQL) the database's own guarantees.
 **Why this way:** pure functions get fast unit tests. The database gets a self-test that undoes itself. The iPhone gets a manual checklist, because push on iOS can't be automated.
 **Question:** which of spec §11's six required tests lives in which file?
+
+---
+
+*v2 stops.*
+
+### Stop 24: Tracks as rows, rules as triggers
+**Look at:** `supabase/migrations/0003_v2.sql` sections 1–2, then `lib/tracks.ts` and `lib/actions/tracks.ts`. ADR 0015.
+**Start at:** `supabase/migrations/0003_v2.sql:118` (`items_guard`), `supabase/migrations/0003_v2.sql:151` (`tracks_guard`)
+**What it does:** turns the three fixed tracks into rows, moves existing items and review answers over, and keeps the cap, bets gates and archiving honest in the database.
+**Why this way:** a rule that depends on another table (is this item's track a bets track?) can't be a CHECK constraint, so it's a trigger; `lib/rules.ts` mirrors it with a friendly sentence.
+**Question:** why does `items_guard` read the track row `for share`?
+
+### Stop 25: The one way to call a model
+**Look at:** `lib/ai/client.ts`, `lib/ai/models.ts`. ADR 0017.
+**Start at:** `lib/ai/client.ts:129` (`callClaude`), `lib/ai/client.ts:63` (`budgetLeft`)
+**What it does:** budget check, timeout, structured JSON, zod re-check, one retry with the error appended, a cost row per call. It never throws.
+**Why this way:** every feature gets the same safety for free, and every failure looks the same to the caller: `{ ok: false, reason }`, which means "do the v1 thing".
+**Question:** the daily spend lookup fails. Does the call go ahead?
+
+### Stop 26: Capture, and not trusting the model
+**Look at:** `app/api/capture/route.ts`, `lib/capture/validate.ts`, `lib/actions/proposals.ts`. ARCHITECTURE.md → (d).
+**Start at:** `lib/capture/validate.ts:135` (`checkProposals`), `lib/actions/proposals.ts:66` (`apply`)
+**What it does:** voice or text becomes proposals; code keeps only those whose quote is really in the transcript and whose ids were really shown; accepting runs the same write code as the forms.
+**Why this way:** the model is good at understanding and bad at being right about ids and times; the code is the opposite.
+**Question:** a proposal to park an item you never mentioned by name arrives. Which check stops it?
+
+### Stop 27: Coaching with a distress guard
+**Look at:** `app/(app)/stuck/StuckFlow.tsx`, `lib/actions/coach.ts`, `lib/coach/checks.ts`, `lib/coach/distress.ts`. ADR 0019.
+**Start at:** `lib/coach/distress.ts:51` (`soundsLikeDistress`), `lib/coach/checks.ts:83` (`stuckRoute`)
+**What it does:** three 10-minute options shaped by the feeling, or the warm distress note, or the v1 flow when AI can't help.
+**Why this way:** the keyword check runs before the model and wins, so a miss by the model can't put task options in front of someone in real distress.
+**Question:** the model says `distress: false` but your note contains "yaşamak istemiyorum". What do you see?
+
+### Stop 28: The review copilot and AI notifications
+**Look at:** `lib/review/stats.ts`, `lib/review/copilot.ts`, then `lib/notify/compose.ts` and `lib/notify/tick.ts`. ADR 0020, 0021.
+**Start at:** `lib/review/stats.ts:52` (`computeWeekStats`), `lib/review/copilot.ts:33` (`checkReviewDraft`), `lib/notify/compose.ts:23` (`rejectNotifyText`), `lib/notify/tick.ts:27` (`composeDueNotifications`)
+**What it does:** numbers are computed in code first; the model only words them, and any number it writes must already be in the facts. Notification text is composed ahead; sending uses it only if it passed.
+**Why this way:** "facts from code, words from the model" is easy to test and impossible for the model to break.
+**Question:** a morning notification says "Floor today: 3 blocks" while you're on level 1. What goes out instead, and why?
+

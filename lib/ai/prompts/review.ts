@@ -12,7 +12,8 @@ Return:
 - ramp_note: at most 25 words about the ramp facts. If a level-up is suggested, say so plainly; the owner decides.
 - partner_email: at most 150 words, for his accountability partner: plain and factual, no praise, no judgement, no advice.
 
-Tone everywhere: calm, direct, no exclamation marks, no guilt, no streak language, no "you missed". Write in the language of his own log entries (Turkish, English, or his mix).`;
+Tone everywhere: calm, direct, no exclamation marks, no guilt, no streak language, no "you missed".
+Describe what happened, never what didn't: don't list zeros, things not done, or floors not reached (no "none", "only", "didn't", "0 of", "hiç", "hiçbiri", "sadece"). If little happened, say so neutrally in one short sentence (e.g. "A quiet week: the app was set up and two items went live."). Write in the language of his own log entries (Turkish, English, or his mix).`;
 
 export const reviewOutputSchema = z.object({
   summary: z.string(),

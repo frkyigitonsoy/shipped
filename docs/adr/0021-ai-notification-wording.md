@@ -18,6 +18,7 @@ v2 §9 lets the model word the three notifications the owner relies on (morning,
 - Rules in code: title ≤ 40 and body ≤ 170 characters; any digit must appear in the facts; `!`, emoji or guilt/streak words mean the template. Any failure means the template, logged in `ai_calls` with `ok = false`.
 - Evening: a log with tomorrow's first step is `skipped` (no push). A zero-activity day gets the fixed line "Quiet day. One line about anything that moved?" without a model call. The evening push opens `/capture?mode=evening`.
 - Sending uses the AI text only if `ai_status = 'ok'`; otherwise the v1 template, exactly as before.
+- Migration 0005: editing an unsent notification's time, title or body clears its AI text, so a stale wording is never sent.
 - Settings: the on/off switch (off means no AI calls), the language, previews of the morning and evening text with "Send as test push", and a note about hiding lock-screen previews in iOS.
 
 ## Consequences

@@ -91,8 +91,9 @@ export async function composePartnerEmail(
       .is("dismissed_at", null)
       .order("created_at", { ascending: false })
       .limit(5);
-    const withEmail = (drafts ?? []).map((d) => d.content as { partner_email_final?: unknown } | null).find((c) => typeof c?.partner_email_final === "string");
-    editedEmail = (withEmail?.partner_email_final as string | undefined) ?? null;
+    // The newest draft that has the key decides: an emptied box (null) means the standard summary.
+    const latest = (drafts ?? []).map((d) => d.content as Record<string, unknown> | null).find((c) => c != null && "partner_email_final" in c);
+    editedEmail = typeof latest?.partner_email_final === "string" ? latest.partner_email_final : null;
   }
   return { subject: template.subject, text: choosePartnerEmailBody(template.text, { completed: Boolean(review.data?.completed_at), editedEmail }) };
 }

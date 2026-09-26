@@ -10,7 +10,7 @@ import { FAST } from "@/lib/ai/models";
 import { NOTIFY_SYSTEM, notifyOutputSchema } from "@/lib/ai/prompts/notify";
 import { dbFailure } from "@/lib/db-errors";
 import { EnvError } from "@/lib/env";
-import { composeNotification } from "@/lib/notify/compose";
+import { composeNotification, rejectNotifyText } from "@/lib/notify/compose";
 import { loadNotifyFacts } from "@/lib/notify/load";
 import { sendPush } from "@/lib/push";
 import { refreshAll } from "@/lib/refresh";
@@ -84,6 +84,7 @@ export async function previewNotification(kind: "morning" | "evening"): Promise<
         maxTokens: 300,
         temperature: 0.3,
         retryInvalid: false,
+        validate: (out) => rejectNotifyText(out, facts),
       },
     ),
   );
