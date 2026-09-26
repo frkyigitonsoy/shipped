@@ -78,7 +78,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 11: "Who is asking, and what is their today?"
 **Look at:** `lib/viewer.ts`, then `lib/actions/result.ts` and `lib/db-errors.ts`.
-**Start at:** `lib/viewer.ts:48` (`findViewer`)
+**Start at:** `lib/viewer.ts:50` (`findViewer`)
 **What it does:** every page and action starts from the same context (a client acting as you, your settings, *your* today) and ends with the same result shape.
 **Why this way:** one place computes "today" in your time zone, so no screen accidentally uses the server's clock. One result shape means the UI always knows how to show an error.
 **Question:** why do server actions call `findViewer()` (which returns null) while pages call `getViewer()` (which redirects)?
@@ -120,7 +120,7 @@ An ordered reading path through the codebase. Each stop says **what to look at**
 
 ### Stop 17: The heart: `/api/tick`
 **Look at:** `app/api/tick/route.ts`, top to bottom. Then `claim_due_notifications` in the migration. Then ADRs 0007 and 0008.
-**Start at:** `app/api/tick/route.ts:65` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
+**Start at:** `app/api/tick/route.ts:69` (`POST`), `supabase/migrations/0001_init.sql:289` (`claim_due_notifications`)
 **What it does:** every minute: authenticate the caller, materialise, claim, skip what's stale or obsolete, send, record, log one JSON line.
 **Why this way:** each step is safe to repeat, so pg_cron can call it as often as it likes, and you can `curl` it by hand. It's the only file that uses the service-role key (spec rule 8).
 **Question:** a tick claims 10 notifications and then crashes before sending any. What happens to those 10, and why is that the intended behaviour?

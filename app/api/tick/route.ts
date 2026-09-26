@@ -5,6 +5,8 @@
  * does the same steps, and every step is safe to repeat (ADR 0008):
  *
  *   1. MATERIALISE: make sure today's recurring reminders exist as rows.
+ *   1½. COMPOSE (v2 §9.4): write AI text for the next few morning/plan/evening
+ *      rows (lib/notify/tick.ts). Sending never waits for it.
  *      "Insert … on conflict do nothing": rows that already exist are ignored,
  *      so running this every minute creates each reminder exactly once.
  *   2. CLAIM: atomically take the due, unsent rows and stamp them sent, in
@@ -23,6 +25,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "@/lib/email";
 import { requireEnv } from "@/lib/env";
 import { PARTNER_EMAIL_TIME, composePartnerEmail } from "@/lib/partner-email";
+import { notificationText } from "@/lib/notify/compose";
+import { composeDueNotifications } from "@/lib/notify/tick";
 import { ensurePushConfigured, sendPush } from "@/lib/push";
 import {
   blockIdFromKey,
@@ -86,14 +90,16 @@ export async function POST(request: Request): Promise<Response> {
 
   const db = createServiceClient();
   const now = new Date();
-  const summary = { materialised: 0, sent: 0, failed: 0 };
+  const summary = { materialised: 0, sent: 0, failed: 0, composed: 0 };
 
   try {
     // -------------------------------------------------------------------------
     // Step 1: MATERIALISE today's recurring reminders, for every user.
     // -------------------------------------------------------------------------
     const [{ data: allSettings, error: sErr }, { data: itemRows, error: iErr }] = await Promise.all([
-      db.from("settings").select("user_id, timezone, morning_time, evening_time, review_dow, review_time, partner_email, display_name"),
+      db
+        .from("settings")
+        .select("user_id, timezone, morning_time, evening_time, review_dow, review_time, partner_email, display_name, ramp_level, ai_notifications, notification_language"),
       // Only items that can produce a reminder: live bets (gate day) and parked items (review day).
       // Whether an item is a bet comes from its track row (v2: tracks are data).
       db.from("items").select("id, user_id, status, title, cycle_ends_on, review_on, tracks(runs_bets)").in("status", ["live", "parked"]),
@@ -121,6 +127,17 @@ export async function POST(request: Request): Promise<Response> {
         .select("id");
       if (error) throw error;
       summary.materialised = inserted?.length ?? 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // Step 1½: COMPOSE AI wording for what's due in the next 10 minutes.
+    // Failures only mean the template goes out; they never stop the tick.
+    // -------------------------------------------------------------------------
+    try {
+      const composed = await composeDueNotifications(db, settingsByUser, now, startedMs);
+      summary.composed = composed.composed;
+    } catch (err) {
+      console.error("[tick] compose step failed:", err);
     }
 
     // -------------------------------------------------------------------------
@@ -188,9 +205,17 @@ export async function POST(request: Request): Promise<Response> {
             return;
           }
 
-          // The morning message is written now, from today's plans, so a plan
+          // v2 §9: AI text if it was composed in time and passed every check;
+          // "skipped" (the evening log already has tomorrow's first step) sends nothing.
+          const text = notificationText(row);
+          if (!text.send) {
+            await db.from("notifications").update({ error: "skipped: the log already has tomorrow's first step" }).eq("id", row.id);
+            return;
+          }
+
+          // The morning template is written now, from today's plans, so a plan
           // made at 08:55 still makes the 09:00 message.
-          let body = row.body;
+          let body = text.body;
           if (row.kind === "morning" && settings) {
             const { start, end } = dayBounds(localDate(new Date(row.fire_at), settings.timezone), settings.timezone);
             const { data: first, error: mErr } = await db
@@ -214,8 +239,10 @@ export async function POST(request: Request): Promise<Response> {
               await db.from("notifications").update({ error: "skipped: the first plan's own reminder fires now" }).eq("id", row.id);
               return;
             }
-            body = morningBody(first, settings.timezone);
-            if (body !== row.body) await db.from("notifications").update({ body }).eq("id", row.id);
+            if (!text.ai) {
+              body = morningBody(first, settings.timezone);
+              if (body !== row.body) await db.from("notifications").update({ body }).eq("id", row.id);
+            }
           }
 
           const targets = subs.filter((s) => s.user_id === row.user_id);
@@ -228,7 +255,7 @@ export async function POST(request: Request): Promise<Response> {
           // tag = dedupe key: on browsers that honour it, a repeat replaces instead of stacking.
           let outcomes;
           try {
-            outcomes = await sendPush(targets, { title: row.title, body, url: row.url, tag: row.dedupe_key });
+            outcomes = await sendPush(targets, { title: text.title, body, url: text.url, tag: row.dedupe_key });
           } catch (err) {
             // Never leave a claimed row looking "sent" without saying why.
             summary.failed++;

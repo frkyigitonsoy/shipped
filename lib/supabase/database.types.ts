@@ -280,6 +280,10 @@ export type Database = {
       }
       notifications: {
         Row: {
+          ai_body: string | null
+          ai_generated_at: string | null
+          ai_status: string | null
+          ai_title: string | null
           body: string
           dedupe_key: string
           error: string | null
@@ -292,6 +296,10 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          ai_body?: string | null
+          ai_generated_at?: string | null
+          ai_status?: string | null
+          ai_title?: string | null
           body: string
           dedupe_key: string
           error?: string | null
@@ -304,6 +312,10 @@ export type Database = {
           user_id: string
         }
         Update: {
+          ai_body?: string | null
+          ai_generated_at?: string | null
+          ai_status?: string | null
+          ai_title?: string | null
           body?: string
           dedupe_key?: string
           error?: string | null
@@ -501,11 +513,13 @@ export type Database = {
       }
       settings: {
         Row: {
+          ai_notifications: boolean
           display_name: string | null
           evening_time: string
           forgiveness_line: string
           max_active_tracks: number
           morning_time: string
+          notification_language: string
           partner_email: string | null
           partner_name: string | null
           ramp_level: number
@@ -517,11 +531,13 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          ai_notifications?: boolean
           display_name?: string | null
           evening_time?: string
           forgiveness_line?: string
           max_active_tracks?: number
           morning_time?: string
+          notification_language?: string
           partner_email?: string | null
           partner_name?: string | null
           ramp_level?: number
@@ -533,11 +549,13 @@ export type Database = {
           user_id: string
         }
         Update: {
+          ai_notifications?: boolean
           display_name?: string | null
           evening_time?: string
           forgiveness_line?: string
           max_active_tracks?: number
           morning_time?: string
+          notification_language?: string
           partner_email?: string | null
           partner_name?: string | null
           ramp_level?: number
@@ -685,6 +703,10 @@ export type Database = {
       claim_due_notifications: {
         Args: { p_limit?: number }
         Returns: {
+          ai_body: string | null
+          ai_generated_at: string | null
+          ai_status: string | null
+          ai_title: string | null
           body: string
           dedupe_key: string
           error: string | null

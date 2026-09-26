@@ -9,6 +9,7 @@ import { maxUsdPerDay } from "@/lib/ai/client";
 import { dayBounds, formatInstant, formatLocalDate, zonedToUtc } from "@/lib/time";
 import { getViewer } from "@/lib/viewer";
 import { PageHeader, Section } from "@/components/ui";
+import { AiNotifications } from "./AiNotifications";
 import { Notifications } from "./Notifications";
 import { PartnerEmailTests } from "./PartnerEmail";
 import { SettingsForm } from "./SettingsForm";
@@ -81,6 +82,10 @@ export default async function SettingsPage() {
 
       <Section title="Notifications on this device">
         <Notifications vapidPublicKey={publicEnv.vapidPublicKey} />
+      </Section>
+
+      <Section title="AI-written notifications">
+        <AiNotifications enabled={settings.ai_notifications} language={settings.notification_language} />
       </Section>
 
       <Section title="AI">

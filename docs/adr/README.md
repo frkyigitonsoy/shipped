@@ -34,3 +34,4 @@ ADRs are never deleted. If a decision changes, write a new ADR that "supersedes"
 | [0018](0018-voice-capture-no-audio-kept.md) | Voice capture, transcribed in memory, never stored | Accepted |
 | [0019](0019-coaching-guardrails.md) | Coaching that suggests, with a distress guard | Accepted |
 | [0020](0020-review-copilot-facts-from-code.md) | The review copilot: facts from code, words from the model | Accepted |
+| [0021](0021-ai-notification-wording.md) | AI wording for notifications, composed ahead and never waited for | Accepted |
